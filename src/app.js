@@ -1,0 +1,687 @@
+'use strict';
+// Le contrôleur d'ELY : l'état de l'application et toutes les actions que l'interface peut demander.
+// Il ne dépend pas d'Electron : la fenêtre lui fournit `host` (envoi d'événements, boîtes de dialogue).
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { Agent, contextSize, restore } = require('./agent');
+const bench = require('./bench');
+const config = require('./config');
+const { Ollama, EngineError, checkName } = require('./engine');
+const { OpenAICompat, normalizeUrl, checkModel } = require('./engine-openai');
+const evaluate = require('./evaluate');
+const hardware = require('./hardware');
+const { Monitor } = require('./monitor');
+const recommend = require('./recommend');
+const tools = require('./tools');
+const pkg = require('../package.json');
+
+const APPROVAL_TIMEOUT = 600000;
+const CONTEXT_SIZES = [0, 4096, 8192, 16384, 32768, 65536, 131072, 262144];
+const ACCENTS = ['lime', 'carrot', 'violet', 'cyan'];
+
+function stamp() {
+  return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+}
+
+/** Déplace un fichier ou un dossier, même d'un disque à un autre. */
+function moveEntry(from, to) {
+  try {
+    fs.renameSync(from, to);
+  } catch (err) {
+    if (err.code !== 'EXDEV') throw err;
+    fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true, errorOnExist: true });
+    fs.rmSync(from, { recursive: true, force: true });
+  }
+}
+
+class App {
+  /**
+   * @param {object} options
+   * @param {Ollama} [options.engine]
+   * @param {object} [options.host] send(channel, payload), openExternal(url), openPath(path),
+   *                                 chooseFolder(), saveText(name, text)
+   */
+  constructor({ engine, host } = {}) {
+    this.ollama = engine || new Ollama();
+    this.host = host || {};
+    this.settings = config.loadSettings();
+    this.engine = this.makeEngine();
+    const saved = config.load('benchmark.json', {});
+    this.hardware = saved.hardware || null;
+    this.bench = saved.bench || null;
+    this.results = config.load('results.json', {});
+    this.benchJob = { running: false, step: '', percent: 0, error: '' };
+    this.evalJob = { running: false, model: '', step: '', error: '' };
+    this.engineTest = { running: false, done: false, steps: [], error: '' };
+    this.engineTestController = null;
+    this.pulls = new Map();
+    this.capabilityCache = new Map();
+    this.agent = new Agent(this.engine);
+    this.chat = null;           // { controller } pendant une réponse
+    this.approvals = new Map(); // id -> decide(allow)
+    this.undo = new Map();      // id d'outil -> état du fichier avant modification
+    this.evalController = null;
+    this.monitor = new Monitor();
+    this.monitorBusy = null;
+    this.processCache = { time: 0, value: [] };
+    this.engineCache = { time: 0, value: { loaded: [] } };
+    this.resetSnapshot = null;
+    this.previousMessages = null;
+    // Le matériel est détecté dès le départ : les conseils existent avant le premier benchmark.
+    this.detected = null;
+    hardware.detect().then((hw) => { this.detected = hw; }).catch(() => {});
+  }
+
+  emit(channel, payload) {
+    try {
+      if (this.host.send) this.host.send(channel, payload);
+    } catch { /* fenêtre fermée */ }
+  }
+
+  /** Le moteur choisi dans les réglages : Ollama, ou un serveur compatible OpenAI. */
+  makeEngine(settings = this.settings) {
+    if (settings.engine === 'openai') return new OpenAICompat({ url: settings.engine_url, key: settings.engine_key, model: settings.engine_model });
+    return this.ollama;
+  }
+
+  useEngine() {
+    this.engine = this.makeEngine();
+    this.agent.engine = this.engine;
+    this.capabilityCache.clear();
+    this.engineCache = { time: 0, value: { loaded: [] } };
+    this.processCache = { time: 0, value: [] };
+  }
+
+  /** Réglages montrés à l'interface : la clé API ne quitte jamais ce processus. */
+  publicSettings(settings = this.settings) {
+    return { ...settings, engine_key: '', engine_key_set: !!settings.engine_key };
+  }
+
+  busy() {
+    return !!this.chat || this.benchJob.running || this.evalJob.running || this.engineTest.running || [...this.pulls.values()].some((p) => !p.done);
+  }
+
+  // ---------------------------------------------------------------- modèles
+  async capabilities(name, digest = '') {
+    const cached = this.capabilityCache.get(name);
+    if (cached && cached.digest === digest) return cached.caps;
+    const caps = await this.engine.capabilities(name);
+    this.capabilityCache.set(name, { digest, caps });
+    return caps;
+  }
+
+  async findInstalled(name) {
+    const found = name && (await this.engine.installedModels()).find((m) => m.name === name);
+    if (!found) throw new EngineError('Ce modèle n\u2019est pas installé.');
+    return found;
+  }
+
+  async numCtxFor(model) {
+    const hw = this.hardware || await hardware.detect();
+    const [gpu, cpu] = recommend.budgets(hw);
+    // Avec un serveur externe, la vraie taille du contexte est réglée dans le serveur : on se fie au réglage d'ELY.
+    if (this.engine.kind === 'openai') return this.settings.num_ctx || 32768;
+    return contextSize(this.settings.num_ctx, Math.max(gpu, cpu) - (model.size_gb * 1.1 + 0.8));
+  }
+
+  // ---------------------------------------------------------------- travaux de fond
+  startBenchmark() {
+    if (this.benchJob.running) return;
+    this.benchJob = { running: true, step: 'Démarrage', percent: 0, error: '' };
+    (async () => {
+      try {
+        const progress = (step, percent) => Object.assign(this.benchJob, { step, percent });
+        const { hardware: hw, bench: measures } = await bench.run(progress);
+        this.hardware = hw;
+        this.bench = measures;
+        config.save('benchmark.json', { hardware: hw, bench: measures });
+      } catch (err) {
+        this.benchJob.error = err.message;
+      } finally {
+        this.benchJob.running = false;
+      }
+    })();
+  }
+
+  startPull(tag) {
+    if (this.engine.kind !== 'ollama') throw new EngineError('Les modèles de ce serveur se gèrent depuis son propre programme.');
+    checkName(tag);
+    const current = this.pulls.get(tag);
+    if (current && !current.done) return;
+    const controller = new AbortController();
+    const job = { status: 'Préparation', completed: 0, total: 0, done: false, error: '', controller };
+    this.pulls.set(tag, job);
+    (async () => {
+      const layers = new Map();
+      try {
+        for await (const item of this.engine.pull(tag, controller.signal)) {
+          job.status = item.status || job.status;
+          if (item.digest && item.total) {
+            layers.set(item.digest, [item.completed || 0, item.total]);
+            job.completed = [...layers.values()].reduce((s, l) => s + l[0], 0);
+            job.total = [...layers.values()].reduce((s, l) => s + l[1], 0);
+          }
+        }
+        if (controller.signal.aborted) {
+          job.status = 'Annulé';
+        } else {
+          if (job.status !== 'success') throw new EngineError('Le téléchargement s\u2019est interrompu. Relance-le pour reprendre.');
+          this.capabilityCache.delete(tag);
+          if (!this.settings.model) this.updateSettings({ model: tag });
+        }
+      } catch (err) {
+        if (controller.signal.aborted) job.status = 'Annulé';
+        else job.error = err.message;
+      } finally {
+        job.done = true;
+      }
+    })();
+  }
+
+  cancelPull(tag) {
+    const job = this.pulls.get(tag);
+    if (job && !job.done) job.controller.abort();
+  }
+
+  async deleteModel(tag) {
+    if (this.engine.kind !== 'ollama') throw new EngineError('Les modèles de ce serveur se gèrent depuis son propre programme.');
+    if (this.chat || this.evalJob.running) throw new EngineError('Attends la fin de la tâche en cours.');
+    await this.engine.remove(tag);
+    this.results = Object.fromEntries(Object.entries(this.results).filter(([name]) => name !== tag));
+    config.save('results.json', this.results);
+    this.capabilityCache.delete(tag);
+    if (this.settings.model === tag) this.updateSettings({ model: '' });
+  }
+
+  async startEvaluation(tag) {
+    const model = await this.findInstalled(tag);
+    if (this.evalJob.running || this.chat) throw new EngineError('Attends la fin de la tâche en cours.');
+    const controller = new AbortController();
+    this.evalController = controller;
+    this.evalJob = { running: true, model: tag, step: 'Démarrage', error: '' };
+    (async () => {
+      try {
+        const caps = await this.capabilities(tag, model.digest);
+        const result = await evaluate.evaluate(this.engine, tag, caps, {
+          numCtx: 8192, signal: controller.signal, progress: (text) => { this.evalJob.step = text; },
+        });
+        this.results = { ...this.results, [tag]: result };
+        config.save('results.json', this.results);
+      } catch (err) {
+        this.evalJob.error = controller.signal.aborted ? 'Test annulé.' : err.message;
+      } finally {
+        this.evalJob.running = false;
+        this.evalController = null;
+      }
+    })();
+  }
+
+  cancelEvaluation() {
+    if (this.evalController) this.evalController.abort();
+  }
+
+  // ---------------------------------------------------------------- réglages
+  updateSettings(changes) {
+    changes = changes && typeof changes === 'object' ? changes : {};
+    const next = { ...this.settings };
+    if ('workspace' in changes) {
+      const wanted = String(changes.workspace || '').trim();
+      if (!wanted) throw new EngineError('Indique un dossier de travail.');
+      try {
+        next.workspace = new tools.Workspace(wanted).root;
+      } catch (err) {
+        throw new EngineError(`Dossier non utilisable : ${err.message}`);
+      }
+    }
+    if ('num_ctx' in changes) {
+      if (!CONTEXT_SIZES.includes(changes.num_ctx)) throw new EngineError('Taille de contexte non prévue.');
+      next.num_ctx = changes.num_ctx;
+    }
+    if ('temperature' in changes) {
+      const value = Number(changes.temperature);
+      if (!Number.isFinite(value) || value < 0 || value > 1.5) throw new EngineError('Température entre 0 et 1,5.');
+      next.temperature = Math.round(value * 20) / 20;
+    }
+    const engineKeys = ['engine', 'engine_url', 'engine_key', 'engine_model'];
+    const engineTouched = engineKeys.some((key) => key in changes);
+    if (engineTouched && this.busy()) throw new EngineError('Attends la fin de la tâche en cours avant de changer de moteur.');
+    if ('engine' in changes) {
+      if (!config.ENGINES.includes(changes.engine)) throw new EngineError('Moteur inconnu.');
+      next.engine = changes.engine;
+    }
+    if ('engine_url' in changes) {
+      const text = String(changes.engine_url || '').trim();
+      if (text.length > 300) throw new EngineError('Adresse trop longue.');
+      next.engine_url = text ? normalizeUrl(text) : '';
+    }
+    if ('engine_key' in changes) {
+      const key = String(changes.engine_key || '').trim();
+      if (key.length > 500 || /[\r\n\u0000]/.test(key)) throw new EngineError('Clé API non valide.');
+      next.engine_key = key;
+    }
+    if ('engine_model' in changes) {
+      const name = String(changes.engine_model || '').trim();
+      next.engine_model = name ? checkModel(name) : '';
+    }
+    if (engineTouched && next.engine === 'openai') normalizeUrl(next.engine_url);
+    if (next.engine !== this.settings.engine && !('model' in changes)) next.model = '';
+    if ('think' in changes) next.think = !!changes.think;
+    if (['general', 'code', 'rapide'].includes(changes.usage)) next.usage = changes.usage;
+    if (['ask', 'auto', 'all'].includes(changes.policy)) next.policy = changes.policy;
+    if (ACCENTS.includes(changes.accent)) next.accent = changes.accent;
+    if (['comfort', 'compact'].includes(changes.density)) next.density = changes.density;
+    if ('animations' in changes) next.animations = !!changes.animations;
+    if ('sounds' in changes) next.sounds = !!changes.sounds;
+    if ('model' in changes) next.model = changes.model ? (next.engine === 'openai' ? checkModel(changes.model) : checkName(changes.model)) : '';
+    this.settings = next;
+    config.save('settings.json', next);
+    if (engineTouched) this.useEngine();
+    return next;
+  }
+
+  /** Dit si l'agent doit attendre l'accord de l'utilisateur pour cet outil. */
+  needsApproval(name) {
+    if (!tools.SENSITIVE.includes(name)) return false;
+    const policy = this.settings.policy;
+    if (policy === 'all') return false;
+    if (policy === 'auto') return name === 'run_command';
+    return true;
+  }
+
+  // ---------------------------------------------------------------- état
+  async state() {
+    const version = await this.engine.version();
+    const external = this.engine.kind === 'openai';
+    const engine = {
+      kind: this.engine.kind, name: this.engine.name, managed: !external,
+      running: version !== null, version, installed: external || version !== null || !!this.engine.findBinary(),
+      owned: this.engine.owned, url: this.engine.base,
+    };
+    if (external && this.engine.error) engine.error = this.engine.error;
+    const installed = [];
+    if (version) {
+      try {
+        for (const model of await this.engine.installedModels()) {
+          const caps = await this.capabilities(model.name, model.digest);
+          installed.push({ name: model.name, size_gb: model.size_gb, tools: caps.includes('tools'), thinking: caps.includes('thinking'), vision: caps.includes('vision'), result: this.results[model.name] || null });
+        }
+      } catch (err) {
+        engine.error = err.message;
+      }
+    }
+    const hw = this.hardware || this.detected;
+    let advice = null;
+    if (hw) {
+      advice = recommend.recommend(hw, this.bench, this.settings.usage);
+      advice.summary = recommend.machineSummary(hw);
+      advice.estimated = !this.bench;
+    }
+    const pulls = {};
+    for (const [tag, p] of this.pulls) pulls[tag] = { status: p.status, completed: p.completed, total: p.total, done: p.done, error: p.error };
+    return {
+      version: pkg.version,
+      engine, hardware: hw, bench: this.bench, benchmarked: !!this.bench, advice, installed, pulls,
+      bench_job: this.benchJob, eval_job: this.evalJob,
+      settings: this.publicSettings(), chat_busy: !!this.chat, engine_test: this.engineTest,
+      catalog_date: recommend.loadCatalog().checked,
+      platform: process.platform,
+    };
+  }
+
+  /** Un point de mesure pour la page « Ma machine ». */
+  async tick() {
+    if (this.monitorBusy) return this.monitorBusy;
+    this.monitorBusy = (async () => {
+      try {
+        const now = Date.now();
+        const sample = await this.monitor.sample();
+        if (now - this.processCache.time > 3000) {
+          this.processCache = { time: now, value: await this.monitor.processes(this.engine.processNames) };
+        }
+        if (now - this.engineCache.time > 3000) {
+          let loaded = [];
+          try {
+            loaded = (await this.engine.running()).map((m) => ({
+              name: m.model || m.name, size_gb: Math.round((m.size || 0) / 1e8) / 10,
+              vram_gb: Math.round((m.size_vram || 0) / 1e8) / 10, expires_at: m.expires_at || null,
+            }));
+          } catch { /* moteur arrêté */ }
+          this.engineCache = { time: now, value: { loaded } };
+        }
+        const serve = this.engine.kind === 'ollama'
+          ? this.processCache.value.find((p) => p.name.endsWith('serve'))
+          : [...this.processCache.value].sort((a, b) => (b.uptime_s || 0) - (a.uptime_s || 0))[0];
+        return {
+          sample, processes: this.processCache.value, loaded: this.engineCache.value.loaded,
+          engine_uptime_s: serve && serve.uptime_s !== undefined ? serve.uptime_s : null,
+          disk_free_gb: Math.round(hardware.diskFreeGb(hardware.modelsDir()) * 10) / 10,
+        };
+      } finally {
+        this.monitorBusy = null;
+      }
+    })();
+    return this.monitorBusy;
+  }
+
+  // ---------------------------------------------------------------- conversation
+  async sendMessage(text) {
+    text = String(text || '').trim();
+    if (!text) throw new EngineError('Message vide.');
+    if (text.length > 20000) throw new EngineError('Message trop long.');
+    if (this.chat) throw new EngineError('Une réponse est déjà en cours.');
+    if (this.evalJob.running || this.engineTest.running) throw new EngineError('Un test est en cours, patiente un instant.');
+    const model = await this.findInstalled(this.settings.model);
+    const caps = await this.capabilities(model.name, model.digest);
+    let workspace;
+    try {
+      workspace = new tools.Workspace(this.settings.workspace);
+    } catch (err) {
+      throw new EngineError(`Dossier de travail inutilisable : ${err.message}`);
+    }
+    const numCtx = await this.numCtxFor(model);
+    const hw = this.hardware || await hardware.detect();
+    if (this.chat) throw new EngineError('Une réponse est déjà en cours.');
+
+    const controller = new AbortController();
+    this.chat = { controller };
+    const emit = (event) => this.emit('chat', event);
+    const approve = (id) => {
+      let settle;
+      const promise = new Promise((resolve) => { settle = resolve; });
+      const timer = setTimeout(() => settle(false), APPROVAL_TIMEOUT);
+      const decide = (allow) => {
+        clearTimeout(timer);
+        this.approvals.delete(id);
+        settle(allow === true);
+      };
+      this.approvals.set(id, decide);
+      controller.signal.addEventListener('abort', () => decide(false), { once: true });
+      return () => promise;
+    };
+
+    emit({ type: 'start', model: model.name, num_ctx: numCtx, thinks: caps.includes('thinking') && this.settings.think, has_tools: caps.includes('tools') });
+    (async () => {
+      try {
+        await this.agent.run(text, {
+          model: model.name, capabilities: caps, workspace, hardware: hw, numCtx,
+          temperature: this.settings.temperature, think: this.settings.think,
+          emit, approve, needsApproval: (name) => this.needsApproval(name), signal: controller.signal, undo: this.undo,
+        });
+      } catch (err) {
+        emit({ type: 'error', text: err.message });
+      } finally {
+        this.chat = null;
+        for (const decide of [...this.approvals.values()]) decide(false);
+        emit({ type: 'end' });
+      }
+    })();
+  }
+
+  approve(id, allow) {
+    const decide = this.approvals.get(id);
+    if (!decide) throw new EngineError('Cette demande n\u2019est plus active.');
+    decide(allow === true);
+  }
+
+  stop() {
+    if (this.chat) this.chat.controller.abort();
+  }
+
+  resetConversation() {
+    if (this.chat) throw new EngineError('Arrête d\u2019abord la réponse en cours.');
+    this.previousMessages = this.agent.messages;
+    this.agent.reset();
+    this.undo.clear();
+  }
+
+  restoreConversation() {
+    if (this.chat) throw new EngineError('Arrête d\u2019abord la réponse en cours.');
+    if (!this.previousMessages) throw new EngineError('Rien à restaurer.');
+    this.agent.messages = this.previousMessages;
+    this.previousMessages = null;
+  }
+
+  /** Annule une écriture ou une modification de fichier faite par l'agent. */
+  undoTool(id) {
+    const snapshot = this.undo.get(id);
+    if (!snapshot) throw new EngineError('Cette modification ne peut plus être annulée.');
+    restore(snapshot);
+    this.undo.delete(id);
+  }
+
+  // ---------------------------------------------------------------- dossier de travail
+  workspace() {
+    try {
+      return new tools.Workspace(this.settings.workspace);
+    } catch (err) {
+      throw new EngineError(`Dossier de travail inutilisable : ${err.message}`);
+    }
+  }
+
+  workspaceInfo() {
+    const ws = this.workspace();
+    let count = 0;
+    let truncated = false;
+    const skip = new Set(['.git', 'node_modules']);
+    const walk = (dir) => {
+      let entries = [];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch { return; }
+      for (const entry of entries) {
+        if (truncated) return;
+        if (entry.isDirectory()) {
+          if (!skip.has(entry.name)) walk(path.join(dir, entry.name));
+        } else {
+          count += 1;
+          if (count >= 5000) truncated = true;
+        }
+      }
+    };
+    walk(ws.root);
+    return { path: ws.root, count, truncated };
+  }
+
+  /** Vide le dossier de travail : le contenu est mis de côté pour pouvoir être restauré. */
+  wipeWorkspace() {
+    if (this.chat) throw new EngineError('Arrête d\u2019abord la réponse en cours.');
+    const ws = this.workspace();
+    const entries = fs.readdirSync(ws.root);
+    if (!entries.length) return { count: 0, token: '' };
+    const trash = path.join(config.dataDir(), 'corbeille');
+    fs.mkdirSync(trash, { recursive: true, mode: 0o700 });
+    for (const old of fs.readdirSync(trash)) fs.rmSync(path.join(trash, old), { recursive: true, force: true });
+    const token = stamp();
+    const folder = path.join(trash, token);
+    fs.mkdirSync(folder, { mode: 0o700 });
+    for (const name of entries) moveEntry(path.join(ws.root, name), path.join(folder, name));
+    fs.writeFileSync(path.join(folder, '.origine'), ws.root);
+    this.undo.clear();
+    return { count: entries.length, token };
+  }
+
+  restoreWorkspace(token) {
+    if (!/^[0-9T-]{10,30}$/.test(String(token))) throw new EngineError('Rien à restaurer.');
+    const folder = path.join(config.dataDir(), 'corbeille', token);
+    if (!fs.existsSync(folder)) throw new EngineError('Rien à restaurer.');
+    const ws = this.workspace();
+    for (const name of fs.readdirSync(folder)) {
+      if (name === '.origine') continue;
+      const { name: base, ext } = path.parse(name);
+      let target = path.join(ws.root, name);
+      for (let i = 1; fs.existsSync(target); i++) target = path.join(ws.root, `${base} (restauré ${i})${ext}`);
+      moveEntry(path.join(folder, name), target);
+    }
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+
+  /** Contenu texte du dossier de travail, pour l'export. */
+  exportWorkspace() {
+    const ws = this.workspace();
+    const files = [];
+    const skip = new Set(['.git', 'node_modules']);
+    let skipped = 0;
+    const walk = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (!skip.has(entry.name)) walk(full);
+        } else if (entry.isFile()) {
+          try {
+            const data = fs.readFileSync(full);
+            if (data.length > 1_000_000 || data.subarray(0, 4096).includes(0) || files.length >= 300) skipped += 1;
+            else files.push({ path: path.relative(ws.root, full).split(path.sep).join('/'), content: data.toString('utf8') });
+          } catch { skipped += 1; }
+        }
+      }
+    };
+    walk(ws.root);
+    return { dossier: ws.root, exporte_le: new Date().toISOString(), fichiers: files, ignores: skipped };
+  }
+
+  // ---------------------------------------------------------------- données
+  /** Efface les réglages, les notes de modèles et le benchmark. Les modèles et le dossier de travail restent. */
+  resetAll() {
+    if (this.busy()) throw new EngineError('Attends la fin de la tâche en cours.');
+    this.resetSnapshot = { settings: this.settings, hardware: this.hardware, bench: this.bench, results: this.results };
+    this.settings = { ...config.DEFAULTS };
+    this.useEngine();
+    this.hardware = null;
+    this.bench = null;
+    this.results = {};
+    for (const name of ['settings.json', 'benchmark.json', 'results.json']) config.remove(name);
+    this.agent.reset();
+    this.undo.clear();
+    return { token: 'reset' };
+  }
+
+  undoReset() {
+    const snapshot = this.resetSnapshot;
+    if (!snapshot) throw new EngineError('Rien à restaurer.');
+    this.resetSnapshot = null;
+    this.settings = snapshot.settings;
+    this.useEngine();
+    this.hardware = snapshot.hardware;
+    this.bench = snapshot.bench;
+    this.results = snapshot.results;
+    config.save('settings.json', this.settings);
+    config.save('results.json', this.results);
+    if (this.hardware) config.save('benchmark.json', { hardware: this.hardware, bench: this.bench });
+  }
+
+  // ---------------------------------------------------------------- moteur
+  async startEngine() {
+    this.engine.start();
+    for (let i = 0; i < 40; i++) {
+      if (await this.engine.version()) return;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    throw new EngineError('Le moteur ne répond pas encore. Réessaie dans quelques secondes.');
+  }
+
+  async stopEngine() {
+    if (!this.engine.owned) throw new EngineError('Ce moteur n\u2019a pas été lancé par ELY : arrête-le depuis son propre programme.');
+    if (this.chat || this.evalJob.running) throw new EngineError('Attends la fin de la tâche en cours.');
+    await this.engine.stop();
+  }
+
+  async restartEngine() {
+    await this.stopEngine();
+    await this.startEngine();
+  }
+
+  installEngine() {
+    return this.engine.install({ openExternal: (url) => this.host.openExternal && this.host.openExternal(url) });
+  }
+
+  /** Vérifie ce que le serveur compatible OpenAI sait faire (flux, outils, images, réflexion). */
+  startEngineTest() {
+    if (this.engine.kind !== 'openai') throw new EngineError('Le test de connexion concerne les serveurs compatibles OpenAI.');
+    if (this.busy()) throw new EngineError('Attends la fin de la tâche en cours.');
+    const controller = new AbortController();
+    this.engineTestController = controller;
+    const job = { running: true, done: false, steps: [], error: '' };
+    this.engineTest = job;
+    const engine = this.engine;
+    (async () => {
+      try {
+        await engine.probe({ report: (steps) => { job.steps = steps.map((step) => ({ ...step })); }, signal: controller.signal });
+        this.capabilityCache.clear();
+      } catch (err) {
+        job.error = controller.signal.aborted ? 'Test annulé.' : err.message;
+      } finally {
+        job.running = false;
+        job.done = true;
+        this.engineTestController = null;
+      }
+    })();
+  }
+
+  cancelEngineTest() {
+    if (this.engineTestController) this.engineTestController.abort();
+  }
+
+  /** Arrêt propre à la fermeture de la fenêtre. */
+  async shutdown() {
+    this.stop();
+    this.cancelEvaluation();
+    this.cancelEngineTest();
+    for (const tag of this.pulls.keys()) this.cancelPull(tag);
+    await this.ollama.stop();
+    await this.engine.stop();
+  }
+
+  // ---------------------------------------------------------------- appels de l'interface
+  /** Les seules actions accessibles depuis la fenêtre. */
+  api() {
+    const host = this.host;
+    const need = (fn, label) => {
+      if (!fn) throw new EngineError(`${label} indisponible.`);
+      return fn;
+    };
+    return {
+      state: () => this.state(),
+      tick: () => this.tick(),
+      benchmark: () => this.startBenchmark(),
+      engineStart: () => this.startEngine(),
+      engineStop: () => this.stopEngine(),
+      engineRestart: () => this.restartEngine(),
+      engineInstall: async () => ({ message: this.installEngine() }),
+      pull: ({ tag }) => this.startPull(tag),
+      cancelPull: ({ tag }) => this.cancelPull(tag),
+      deleteModel: ({ tag }) => this.deleteModel(tag),
+      evaluate: ({ tag }) => this.startEvaluation(tag),
+      cancelEvaluate: () => this.cancelEvaluation(),
+      settings: (changes) => ({ settings: this.publicSettings(this.updateSettings(changes)) }),
+      engineTest: () => this.startEngineTest(),
+      cancelEngineTest: () => this.cancelEngineTest(),
+      send: ({ text }) => this.sendMessage(text),
+      approve: ({ id, allow }) => this.approve(id, allow),
+      stop: () => this.stop(),
+      resetConversation: () => this.resetConversation(),
+      restoreConversation: () => this.restoreConversation(),
+      undoTool: ({ id }) => this.undoTool(id),
+      workspaceInfo: () => this.workspaceInfo(),
+      workspaceOpen: async () => {
+        const error = await need(host.openPath, 'Ouverture du dossier')(this.workspace().root);
+        if (error) throw new EngineError(error);
+      },
+      workspaceChoose: async () => {
+        const chosen = await need(host.chooseFolder, 'Choix du dossier')(this.settings.workspace);
+        if (chosen) this.updateSettings({ workspace: chosen });
+        return { path: chosen || null };
+      },
+      workspaceWipe: () => this.wipeWorkspace(),
+      workspaceRestore: ({ token }) => this.restoreWorkspace(token),
+      exportWorkspace: async () => ({ saved: await need(host.saveText, 'Enregistrement')(`ely-atelier-${stamp()}.json`, JSON.stringify(this.exportWorkspace(), null, 2)) }),
+      saveText: async ({ name, text }) => ({ saved: await need(host.saveText, 'Enregistrement')(String(name || 'ely.txt'), String(text || '')) }),
+      resetAll: () => this.resetAll(),
+      undoReset: () => this.undoReset(),
+      quit: async () => { if (host.quit) host.quit(); },
+    };
+  }
+}
+
+module.exports = { App, EngineError };

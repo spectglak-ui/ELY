@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="fr" data-accent="lime">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<title>ELY — Agent IA local</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<noscript><p style="padding:30px;font-family:sans-serif">ELY Atelier nécessite JavaScript pour fonctionner.</p></noscript>
+
+<div class="bg" aria-hidden="true">
+  <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
+  <div class="grid"></div><div class="grain"></div>
+</div>
+
+<header class="mobilebar">
+  <button class="btn icon" data-act="burger" aria-label="Ouvrir le menu" id="burgerBtn"></button>
+  <span class="logo" aria-label="ELY">
+    <svg viewBox="0 0 118 40" height="24"><g fill="currentColor"><rect class="e-part" x="0" y="4" width="9" height="32"/><rect class="e-part" x="0" y="4" width="27" height="8"/><rect class="e-part" x="0" y="16" width="21" height="8"/><rect class="e-part" x="0" y="28" width="27" height="8"/><path class="l-part" d="M40 4h9v24h17v8H40Z"/></g><path class="y" d="M76 4h38L99 22v14h-8V22Z"/></svg>
+  </span>
+  <span style="flex:1"></span>
+  <button class="sound-btn" data-act="sound" id="soundBtnM" aria-label="Couper le son" aria-pressed="true"></button>
+</header>
+<div class="sb-scrim" id="sbScrim" data-act="close-sb"></div>
+
+<div class="app">
+<aside class="sidebar" id="sidebar">
+  <div class="logo-row in" style="--d:.02s">
+    <div>
+      <span class="logo" aria-label="ELY">
+        <svg viewBox="0 0 118 40" width="100" height="34"><g fill="currentColor"><rect class="e-part" x="0" y="4" width="9" height="32"/><rect class="e-part" x="0" y="4" width="27" height="8"/><rect class="e-part" x="0" y="16" width="21" height="8"/><rect class="e-part" x="0" y="28" width="27" height="8"/><path class="l-part" d="M40 4h9v24h17v8H40Z"/></g><path class="y" d="M76 4h38L99 22v14h-8V22Z"/></svg>
+      </span>
+      <div class="logo-tag" id="logoTag">Atelier local</div>
+    </div>
+    <button class="sound-btn" data-act="sound" id="soundBtn" aria-label="Couper le son" aria-pressed="true"></button>
+  </div>
+
+  <nav class="nav" aria-label="Navigation">
+    <button class="nav-btn in" style="--d:.06s" data-page="machine"><span class="num">1</span><span class="ic" data-ic="cpu"></span><span class="lbl">Ma machine</span></button>
+    <button class="nav-btn in" style="--d:.1s" data-page="models"><span class="num">2</span><span class="ic" data-ic="box"></span><span class="lbl">Modèles</span></button>
+    <button class="nav-btn in" style="--d:.14s" data-page="agent"><span class="num">3</span><span class="ic" data-ic="chat"></span><span class="lbl">Agent</span><span class="nav-badge" id="navBadge">1</span></button>
+    <div class="nav-sep in" style="--d:.18s"></div>
+    <button class="nav-btn in" style="--d:.2s" data-page="settings"><span class="num">·</span><span class="ic" data-ic="sliders"></span><span class="lbl">Réglages</span></button>
+  </nav>
+
+  <div class="sb-flex"></div>
+
+  <div class="mascot-zone in" style="--d:.26s">
+    <div class="bunny-speech" id="bunnySpeech">J’ai besoin de ton accord.</div>
+    <div class="mascot" id="mascot" data-state="idle" aria-hidden="true"></div>
+  </div>
+
+  <div class="engine in" style="--d:.3s">
+    <span class="dot" id="engDotS"></span>
+    <div class="engine-txt"><b id="engNameS">Moteur Ollama</b><span id="engTextS">vérification…</span></div>
+  </div>
+</aside>
+
+<main class="main">
+
+  <!-- ==== AGENT ==== -->
+  <section class="page" id="page-agent" aria-label="Agent">
+    <header class="pagehead reveal" style="--d:.02s">
+      <div><div class="kicker">03 — Atelier</div><h1>Agent</h1></div>
+      <div class="head-controls">
+        <div class="field">
+          <label for="modelSelect">Modèle</label>
+          <span class="selectwrap"><select id="modelSelect"></select><span class="ic" data-ic="chevd"></span></span>
+        </div>
+        <label class="switch-label" for="swThinkTop"><span class="ic" data-ic="sparkles"></span>Réflexion approfondie
+          <button class="switch violet" id="swThinkTop" data-act="think" role="switch" aria-checked="false" aria-label="Réflexion approfondie"></button>
+        </label>
+        <button class="btn" data-act="new-conv"><span class="ic" data-ic="plus"></span>Nouvelle conversation</button>
+      </div>
+    </header>
+
+    <div class="workdir reveal" style="--d:.06s">
+      <span class="ic" data-ic="folder"></span>
+      <span style="color:var(--tx3)">Dossier de travail :</span>
+      <span class="wd-path" id="wdPath">~/ELY-Atelier</span>
+      <button class="btn icon sm" data-act="copy-dir" aria-label="Copier le chemin" title="Copier le chemin"><span class="ic" data-ic="copy"></span></button>
+      <span class="chip" id="wdCount">0 fichier</span>
+      <button class="wd-hint" data-page="settings" id="wdHint"><span class="ic" data-ic="shield"></span><span id="wdHintTxt">Accord requis pour les actions sensibles</span></button>
+    </div>
+
+    <div class="banner-wrap" id="bannerAgent"></div>
+
+    <div class="chatwrap reveal" style="--d:.1s">
+      <div class="chat" id="chat"><div class="thread" id="thread"></div></div>
+      <button class="jump" id="jumpBtn" data-act="jump"><span class="ic" data-ic="chevd"></span>Nouveaux messages</button>
+    </div>
+
+    <div class="composer-zone reveal" style="--d:.14s">
+      <div class="composer-inner">
+        <div class="suggs" id="suggs">
+          <span class="lbl">Pour essayer :</span>
+          <button class="sugg" data-act="chip" data-cmd="Liste les fichiers de l’atelier"><span class="ic" data-ic="folder"></span>Lister les fichiers</button>
+          <button class="sugg" data-act="chip" data-cmd="Crée plan.md avec un plan de projet"><span class="ic" data-ic="file"></span>Crée plan.md</button>
+          <button class="sugg" data-act="chip" data-cmd="Cherche le mot « plan » dans les fichiers de l’atelier"><span class="ic" data-ic="search"></span>Chercher un mot</button>
+          <button class="sugg" data-act="chip" data-cmd="Que sais-tu faire ?"><span class="ic" data-ic="sparkles"></span>Que sais-tu faire ?</button>
+        </div>
+        <div class="status-strip">
+          <span class="sdot"></span>
+          <span class="eq"><span></span><span></span><span></span></span>
+          <span id="statusText">Prêt</span>
+          <span class="ctx-meter"><span id="ctxText">0 / 8 192</span><span class="ctx-bar"><span class="ctx-fill" id="ctxFill"></span></span></span>
+        </div>
+        <div class="composer" id="composerBox">
+          <textarea id="input" rows="1" maxlength="8000" placeholder="Demande quelque chose à Bunny…" aria-label="Message à Bunny"></textarea>
+          <button class="send-btn empty" id="sendBtn" data-act="send" aria-label="Envoyer (Entrée)" title="Envoyer (Entrée)"></button>
+        </div>
+        <div class="hint-row"><span>Entrée ⏎ envoyer · Maj+Entrée nouvelle ligne</span><span>100 % local · aucune donnée ne quitte ta machine</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==== MACHINE ==== -->
+  <section class="page" id="page-machine" aria-label="Ma machine">
+    <header class="pagehead reveal" style="--d:.02s">
+      <div><div class="kicker">01 — Supervision</div><h1>Ma machine</h1></div>
+      <div class="head-controls">
+        <span class="eng-chip"><span class="dot" id="engDotM" style="margin:0"></span><span id="engChipTxt">Moteur actif</span></span>
+        <button class="btn" data-act="restart" id="restartBtn"><span class="ic" data-ic="refresh"></span><span id="restartTxt">Redémarrer le moteur</span></button>
+      </div>
+    </header>
+    <div class="page-body">
+      <div class="stats-grid reveal" style="--d:.06s">
+        <div class="stat-card"><div class="stat-top"><span class="ic" data-ic="cpu" style="color:var(--cyan)"></span>CPU</div><div class="stat-val" id="mCpu">—<small>%</small></div><div class="stat-sub" id="mCpuSub">—</div><canvas id="sparkCpu"></canvas></div>
+        <div class="stat-card"><div class="stat-top"><span class="ic" data-ic="zap" style="color:var(--violet)"></span>GPU</div><div class="stat-val" id="mGpu">—<small>%</small></div><div class="stat-sub"><span id="mGpuSub">—</span><span id="mTempWrap"> · <span id="mTemp">—</span> °C</span></div><canvas id="sparkGpu"></canvas></div>
+        <div class="stat-card"><div class="stat-top"><span class="ic" data-ic="ram" style="color:var(--lime)"></span>RAM</div><div class="stat-val" id="mRam">—<small>Go</small></div><div class="stat-sub" id="mRamSub">—</div><canvas id="sparkRam"></canvas></div>
+        <div class="stat-card"><div class="stat-top"><span class="ic" data-ic="box" style="color:var(--carrot)"></span>VRAM</div><div class="stat-val" id="mVram">—<small>Go</small></div><div class="stat-sub" id="mVramSub">—</div><canvas id="sparkVram"></canvas></div>
+      </div>
+
+      <div class="card reveal" style="--d:.1s">
+        <div class="card-h"><span class="ic" data-ic="activity"></span><h3>Activité du moteur</h3>
+          <span class="chip acc"><span class="cdot"></span>temps réel</span>
+          <div class="legend">
+            <span><i style="background:var(--lime)"></i>Tokens/s (0–40)</span>
+            <span><i style="background:var(--violet)"></i>GPU %</span>
+            <span><i style="background:var(--cyan)"></i>CPU %</span>
+          </div>
+        </div>
+        <canvas id="bigChart"></canvas>
+      </div>
+
+      <div class="machine-bottom reveal" style="--d:.14s">
+        <div class="card">
+          <div class="card-h"><span class="ic" data-ic="terminal"></span><h3 id="engCardTitle">Moteur Ollama</h3></div>
+          <div class="kv"><span class="k">Version</span><span class="v" id="engVersion">—</span></div>
+          <div class="kv"><span class="k">Disponibilité</span><span class="v big" id="uptime">00:00:00</span></div>
+          <div class="kv"><span class="k">Modèle chargé</span><span class="v" id="loadedModel">—</span></div>
+          <div class="kv"><span class="k">API</span><button class="api-chip" data-act="copy-api" id="apiChip"><span id="apiTxt">localhost:11434</span> <span class="ic" data-ic="copy" style="width:12px;height:12px"></span></button></div>
+        </div>
+        <div class="card">
+          <div class="card-h"><span class="ic" data-ic="drive"></span><h3>Configuration</h3></div>
+          <div class="kv"><span class="k">Système</span><span class="v" id="cfgOs">—</span></div>
+          <div class="kv"><span class="k">Processeur</span><span class="v" id="cfgCpu">—</span></div>
+          <div class="kv"><span class="k">Carte graphique</span><span class="v" id="cfgGpu">—</span></div>
+          <div class="kv"><span class="k">Mémoire</span><span class="v" id="cfgRam">—</span></div>
+          <div class="kv"><span class="k" id="cfgDiskLbl">Disque</span><span style="display:flex;align-items:center;gap:8px;flex:1;max-width:170px"><span class="bar"><i id="cfgDiskBar" style="width:0%"></i></span><span class="v" id="cfgDisk">—</span></span></div>
+        </div>
+        <div class="card">
+          <div class="card-h"><span class="ic" data-ic="layers"></span><h3>Processus</h3></div>
+          <table class="proc"><thead><tr><th>Processus</th><th>PID</th><th>CPU</th><th>Mémoire</th></tr></thead>
+          <tbody id="procRows"></tbody></table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==== MODÈLES ==== -->
+  <section class="page" id="page-models" aria-label="Modèles">
+    <header class="pagehead reveal" style="--d:.02s">
+      <div><div class="kicker">02 — Bibliothèque</div><h1>Modèles</h1></div>
+      <div class="storage" id="storageBox"><span class="ic" data-ic="drive" style="color:var(--tx3)"></span><span class="bar"><i id="storageFill" style="width:0%"></i></span><span id="storageText">—</span></div>
+    </header>
+    <div class="page-body">
+      <div id="bannerModels"></div>
+      <div class="card bench-card reveal" style="--d:.04s" id="benchCard">
+        <div class="bench-main">
+          <div class="bench-txt"><b id="benchTitle">Évalue ta machine</b><span id="benchSub">—</span></div>
+          <button class="btn acc" data-act="benchmark" id="benchBtn"><span class="ic" data-ic="activity"></span><span id="benchBtnTxt">Lancer le benchmark</span></button>
+        </div>
+        <div class="bench-prog" id="benchProg" hidden><span class="bar"><i id="benchFill" style="width:0%"></i></span><span id="benchStep">—</span></div>
+        <div class="bench-stats" id="benchStats"></div>
+      </div>
+      <div class="models-toolbar reveal" style="--d:.06s">
+        <label class="searchbox"><span class="ic" data-ic="search"></span><input id="modelSearch" type="search" placeholder="Rechercher un modèle…" aria-label="Rechercher un modèle"></label>
+        <div class="fchips" id="fchips">
+          <button class="fchip active" data-act="mfilter" data-f="all">Tous</button>
+          <button class="fchip" data-act="mfilter" data-f="installed">Installés</button>
+          <button class="fchip" data-act="mfilter" data-f="available">Disponibles</button>
+          <button class="fchip" data-act="mfilter" data-f="downloading">En cours</button>
+        </div>
+        <span class="selectwrap" style="margin-left:auto"><select id="modelSort" aria-label="Trier">
+          <option value="score">Note ↓</option><option value="size-asc">Taille ↑</option><option value="size-desc">Taille ↓</option><option value="name">Nom A→Z</option>
+        </select><span class="ic" data-ic="chevd"></span></span>
+      </div>
+      <div style="font-family:var(--fm);font-size:11px;color:var(--tx3)" class="reveal" id="modelsCount"></div>
+      <div class="model-list reveal" style="--d:.1s" id="modelList"></div>
+    </div>
+  </section>
+
+  <!-- ==== RÉGLAGES ==== -->
+  <section class="page" id="page-settings" aria-label="Réglages">
+    <header class="pagehead reveal" style="--d:.02s">
+      <div><div class="kicker">— Préférences</div><h1>Réglages</h1></div>
+      <span class="saved-pill" id="savedPill"><span class="ic" data-ic="check" style="width:13px;height:13px"></span>Enregistré</span>
+    </header>
+    <div class="page-body">
+      <div class="set-grid reveal" style="--d:.06s">
+        <div class="set-card" id="engineCard">
+          <h3><span class="ic" data-ic="terminal"></span>Moteur d’IA</h3>
+          <p class="set-desc">Le programme qui fait tourner le modèle sur ta machine.</p>
+          <div class="set-row"><div class="sl"><b>Moteur</b><span id="engHint">Ollama installe et lance les modèles pour toi.</span></div>
+            <div class="seg" role="group" aria-label="Moteur d’IA"><button data-act="engine-kind" data-kind="ollama" class="active">Ollama</button><button data-act="engine-kind" data-kind="openai">Serveur OpenAI</button></div></div>
+          <div id="engOpenai" hidden>
+            <div class="set-row col"><div class="sl"><b>Adresse du serveur</b><span>Basalt, llama.cpp, LM Studio, vLLM… sur ta machine ou ton réseau local</span></div>
+              <input class="txt-input" id="setEngUrl" placeholder="http://127.0.0.1:8080" spellcheck="false" autocomplete="off" aria-label="Adresse du serveur">
+              <div class="presets"><button class="btn sm" data-act="engine-preset" data-url="http://127.0.0.1:8080">Basalt · 8080</button><button class="btn sm" data-act="engine-preset" data-url="http://127.0.0.1:1234">LM Studio · 1234</button><button class="btn sm" data-act="engine-preset" data-url="http://127.0.0.1:8000">vLLM · 8000</button></div></div>
+            <div class="set-row col"><div class="sl"><b>Clé API</b><span>Seulement si ton serveur en demande une. Elle reste sur cet ordinateur.</span></div>
+              <div class="path-row"><input class="txt-input" id="setEngKey" type="password" spellcheck="false" autocomplete="off" aria-label="Clé API"><button class="btn sm" data-act="engine-key-clear" id="engKeyClear" hidden><span class="ic" data-ic="trash"></span>Effacer</button></div></div>
+            <div class="set-row col"><div class="sl"><b>Nom du modèle</b><span>Laisse vide si le serveur liste ses modèles</span></div>
+              <input class="txt-input" id="setEngModel" placeholder="Qwen4-35B-A3B" spellcheck="false" autocomplete="off" aria-label="Nom du modèle"></div>
+            <div class="set-row col"><div class="probe-head"><button class="btn acc sm" data-act="engine-test" id="engTestBtn"><span class="ic" data-ic="activity"></span><span id="engTestTxt">Tester la connexion</span></button><button class="btn sm" data-act="engine-test-cancel" id="engTestCancel" hidden>Annuler</button><span class="probe-note" id="engTestNote"></span></div>
+              <div class="probe" id="engTestList" aria-live="polite"></div></div>
+          </div>
+        </div>
+
+        <div class="set-card">
+          <h3><span class="ic" data-ic="shield"></span>Comportement de l’agent</h3>
+          <p class="set-desc">Comment Bunny agit sur ton atelier.</p>
+          <div class="set-row"><div class="sl"><b>Politique d’autorisation</b><span>Contrôle des actions sensibles</span></div>
+            <span class="selectwrap"><select id="setPolicy"><option value="ask">Toujours demander</option><option value="auto">Écritures automatiques</option><option value="all">Tout autoriser</option></select><span class="ic" data-ic="chevd"></span></span></div>
+          <div class="set-row col"><div class="sl"><b>Température</b><span>Créativité des réponses du modèle</span></div>
+            <div class="range-row"><input type="range" id="setTemp" min="0" max="1.5" step="0.05" value="0.7"><span class="range-val" id="setTempVal">0,70</span></div></div>
+          <div class="set-row"><div class="sl"><b>Fenêtre de contexte</b><span>Mémoire de la conversation</span></div>
+            <span class="selectwrap"><select id="setCtx"><option value="0">Automatique</option><option value="4096">4 096 tokens</option><option value="8192">8 192 tokens</option><option value="16384">16 384 tokens</option><option value="32768">32 768 tokens</option><option value="65536">65 536 tokens</option><option value="131072">131 072 tokens</option><option value="262144">262 144 tokens</option></select><span class="ic" data-ic="chevd"></span></span></div>
+          <div class="set-row"><div class="sl"><b>Réflexion approfondie</b><span>Pour les modèles qui savent réfléchir avant de répondre</span></div>
+            <button class="switch violet" id="swThinkDef" data-act="set-think" role="switch" aria-checked="false" aria-label="Réflexion par défaut"></button></div>
+        </div>
+
+        <div class="set-card">
+          <h3><span class="ic" data-ic="sparkles"></span>Apparence &amp; son</h3>
+          <p class="set-desc">Le thème noir reste, l’accent t’appartient.</p>
+          <div class="set-row"><div class="sl"><b>Couleur d’accent</b><span>Appliquée instantanément partout</span></div>
+            <div class="swatches">
+              <button class="swatch active" data-act="accent" data-accent="lime" style="background:#c6f24e" aria-label="Accent lime"></button>
+              <button class="swatch" data-act="accent" data-accent="carrot" style="background:#ff8a3d" aria-label="Accent carotte"></button>
+              <button class="swatch" data-act="accent" data-accent="violet" style="background:#a78bfa" aria-label="Accent violet"></button>
+              <button class="swatch" data-act="accent" data-accent="cyan" style="background:#53d4f0" aria-label="Accent cyan"></button>
+            </div></div>
+          <div class="set-row"><div class="sl"><b>Densité</b><span>Espacement de l’interface</span></div>
+            <div class="seg"><button data-act="density" data-density="comfort" class="active">Confort</button><button data-act="density" data-density="compact">Compact</button></div></div>
+          <div class="set-row"><div class="sl"><b>Animations</b><span>Aurora, transitions et mascotte</span></div>
+            <button class="switch" id="swAnim" data-act="set-anim" role="switch" aria-checked="true" aria-label="Animations"></button></div>
+          <div class="set-row"><div class="sl"><b>Sons de l’interface</b><span>Retours audio discrets sur les événements</span></div>
+            <button class="switch" id="swSound" data-act="sound" role="switch" aria-checked="true" aria-label="Sons"></button></div>
+          <div class="set-row"><div class="sl"><b>Mascotte officielle</b><span>bunny.json v1 — pelage blanc, yeux noirs</span></div>
+            <div style="display:flex;align-items:center;gap:12px"><span class="mascot-preview" id="mascotPreview"></span><button class="btn sm" data-act="export-bunny"><span class="ic" data-ic="download"></span>Exporter .svg</button></div></div>
+          <div class="set-row col"><div class="sl"><b>Dossier de travail</b><span>Racine de l’atelier de Bunny</span></div>
+            <div class="path-row"><input class="txt-input" id="setWorkdir" value="" spellcheck="false" aria-label="Dossier de travail"><button class="btn sm" data-act="choose-dir"><span class="ic" data-ic="folder"></span>Parcourir</button><button class="btn sm" data-act="open-dir" aria-label="Ouvrir le dossier"><span class="ic" data-ic="eye"></span>Ouvrir</button></div></div>
+        </div>
+
+        <div class="set-card">
+          <h3><span class="ic" data-ic="download"></span>Données</h3>
+          <p class="set-desc">Tout est enregistré sur ta machine, rien n’est envoyé ailleurs.</p>
+          <div class="set-row"><div class="sl"><b>Exporter la conversation</b><span>Messages, outils et statistiques (.json)</span></div>
+            <button class="btn sm" data-act="export-conv"><span class="ic" data-ic="download"></span>Exporter</button></div>
+          <div class="set-row"><div class="sl"><b>Exporter l’atelier</b><span>Les fichiers texte du dossier de travail (.json)</span></div>
+            <button class="btn sm" data-act="export-vfs"><span class="ic" data-ic="download"></span>Exporter</button></div>
+        </div>
+
+        <div class="set-card danger">
+          <h3><span class="ic" data-ic="alert"></span>Zone sensible</h3>
+          <p class="set-desc">Ces actions peuvent être annulées depuis la notification qui suit.</p>
+          <div class="set-row"><div class="sl"><b>Vider l’atelier</b><span>Supprime tous les fichiers du dossier de travail</span></div>
+            <button class="btn sm ghost-red" data-act="clear-vfs"><span class="ic" data-ic="trash"></span>Vider</button></div>
+          <div class="set-row"><div class="sl"><b>Réinitialiser ELY</b><span>Efface réglages, benchmark et notes des modèles. Les modèles installés et l’atelier restent.</span></div>
+            <button class="btn sm ghost-red" data-act="reset-app"><span class="ic" data-ic="refresh"></span>Réinitialiser</button></div>
+        </div>
+      </div>
+      <div class="set-foot" id="setFoot">ELY · mascotte Bunny — bunny.json v1 · propulsé par Ollama</div>
+    </div>
+  </section>
+</main>
+</div>
+
+<div class="drawer-wrap" id="drawerWrap" aria-hidden="true">
+  <div class="scrim" data-act="drawer-close"></div>
+  <aside class="drawer" role="dialog" aria-modal="true" aria-label="Détail du modèle">
+    <div class="drawer-head" id="drawerHead"></div>
+    <div class="drawer-body" id="drawerBody"></div>
+    <div class="drawer-foot" id="drawerFoot"></div>
+  </aside>
+</div>
+
+<div class="modal-wrap" id="modalWrap" aria-hidden="true">
+  <div class="scrim" data-act="modal-cancel"></div>
+  <div class="modal" role="dialog" aria-modal="true">
+    <h3><span class="ic" data-ic="alert"></span><span id="modalTitle">Confirmer</span></h3>
+    <p id="modalText"></p>
+    <div class="btns"><button class="btn" data-act="modal-cancel">Annuler</button><button class="btn ghost-red" id="modalOk" data-act="modal-ok">Confirmer</button></div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<script src="common.js"></script>
+<script src="chat.js"></script>
+<script src="models.js"></script>
+<script src="machine.js"></script>
+<script src="settings.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
