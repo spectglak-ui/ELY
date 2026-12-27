@@ -204,7 +204,8 @@ class Ollama {
     const system = hardware.osName();
     if (system === 'Windows' && this.whichWinget()) {
       const child = spawn('cmd.exe', ['/c', 'start', '"Installation d\u2019Ollama"', 'winget', 'install', '-e', '--id', 'Ollama.Ollama'],
-        { detached: true, stdio: 'ignore' });
+        // Sans cette option, Node échappe les guillemets du titre d'une façon que cmd.exe ne comprend pas.
+        { detached: true, stdio: 'ignore', windowsVerbatimArguments: true });
       child.unref();
       return 'Installation lancée dans une nouvelle fenêtre. Suis ses instructions, puis reviens ici.';
     }

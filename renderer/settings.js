@@ -43,7 +43,7 @@ function applySettings() {
   paintRange(temp);
   const dir = $('#setWorkdir');
   if (document.activeElement !== dir) dir.value = s.workspace;
-  $$('.swatch').forEach((b) => b.classList.toggle('active', b.dataset.accent === s.accent));
+  $$('.swatch[data-accent]').forEach((b) => b.classList.toggle('active', b.dataset.accent === s.accent));
   $$('.seg [data-density]').forEach((b) => b.classList.toggle('active', b.dataset.density === s.density));
   syncSoundBtns();
   updateWorkdir();
@@ -146,6 +146,26 @@ async function runEngineTest() {
     sfx('toggle');
     await refreshState();
   }
+}
+
+/* ---------- Compétences et outils ---------- */
+async function refreshExtensions() {
+  const data = await act('extensions', {}, { quiet: true });
+  if (!data) return;
+  const row = (cls, icon, title, detail) => '<div class="p ' + cls + '">' + ic(icon, 16)
+    + '<div><b>' + esc(title) + '</b><span class="d">' + esc(detail) + '</span></div></div>';
+  const rows = [
+    ...data.skills.map((s) => row('ok', 'sparkles', '/' + s.name, 'Compétence · ' + s.description)),
+    ...data.tools.map((t) => row('ok', 'terminal', t.name, 'Outil' + (t.confirm ? '' : ' sans accord') + ' · ' + t.description + ' — ' + t.command)),
+    ...data.errors.map((e) => row('fail', 'alert', e.file, e.error)),
+  ];
+  setHTML('#extList', rows.join('') || row('warn', 'info', 'Rien pour le moment', 'Clique sur « Ajouter les exemples » pour commencer.'));
+}
+async function addExtensionExamples() {
+  const res = await act('extensionsExamples', {});
+  if (res === undefined) return;
+  await refreshExtensions();
+  toast(res.added ? 'ok' : 'info', res.added ? 'Exemples ajoutés.' : 'Les exemples sont déjà là.');
 }
 
 /* ---------- Politique d'autorisation ---------- */

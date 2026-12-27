@@ -6,6 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
 <title>ELY — Agent IA local</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="bunny-art.css">
 </head>
 <body>
 <noscript><p style="padding:30px;font-family:sans-serif">ELY Atelier nécessite JavaScript pour fonctionner.</p></noscript>
@@ -211,6 +212,93 @@
     </header>
     <div class="page-body">
       <div class="set-grid reveal" style="--d:.06s">
+        <div class="set-card wide" id="companionCard">
+          <h3><span class="ic" data-ic="sparkles"></span>Bunny sur le bureau</h3>
+          <p class="set-desc">Un compagnon posé sur ton bureau, sans fenêtre : clique dessus pour discuter, fais-le glisser pour le déplacer, clic droit pour le menu. Il fait la même chose que le chat d’ELY, avec les mêmes demandes d’accord.</p>
+          <div class="set-row"><div class="sl"><b>Afficher Bunny sur le bureau</b><span>ELY reste ouvert tant que Bunny est là, même si tu fermes cette fenêtre</span></div>
+            <button class="switch" id="cmp_enabled" data-bunny-switch="enabled" role="switch" aria-checked="false" aria-label="Afficher Bunny sur le bureau"></button></div>
+          <div class="cmp-cols">
+            <div class="cmp-preview">
+              <div class="buddy" id="cmpPreview" data-state="idle"></div>
+              <div class="seg" role="group" aria-label="Essayer les animations"><button data-preview="idle" class="active">Calme</button><button data-preview="think">Réfléchit</button><button data-preview="happy">Content</button><button data-preview="sleep">Dort</button></div>
+              <button class="btn sm" data-bunny-reset><span class="ic" data-ic="refresh"></span>Replacer en bas à droite</button>
+            </div>
+            <div class="cmp-fields">
+              <div class="set-row"><div class="sl"><b>Son nom</b><span>Il se présentera ainsi depuis le bureau</span></div>
+                <input class="txt-input short" id="cmp_name" data-cmp="name" maxlength="24" spellcheck="false" autocomplete="off" aria-label="Nom"></div>
+              <div class="set-row"><div class="sl"><b>Pelage</b><span>La couleur de Bunny</span></div>
+                <div class="swatches"><button class="swatch" data-bunny="fur" data-value="#ffffff" style="background:#ffffff" aria-label="Pelage : Blanc" title="Blanc"></button><button class="swatch" data-bunny="fur" data-value="#cfd6e6" style="background:#cfd6e6" aria-label="Pelage : Gris" title="Gris"></button><button class="swatch" data-bunny="fur" data-value="#f3d9a8" style="background:#f3d9a8" aria-label="Pelage : Sable" title="Sable"></button><button class="swatch" data-bunny="fur" data-value="#c98a5a" style="background:#c98a5a" aria-label="Pelage : Caramel" title="Caramel"></button><button class="swatch" data-bunny="fur" data-value="#f7b6cf" style="background:#f7b6cf" aria-label="Pelage : Rose" title="Rose"></button><button class="swatch" data-bunny="fur" data-value="#a9c8ff" style="background:#a9c8ff" aria-label="Pelage : Bleu" title="Bleu"></button><button class="swatch" data-bunny="fur" data-value="#3a3f52" style="background:#3a3f52" aria-label="Pelage : Ardoise" title="Ardoise"></button><input type="color" class="color" id="cmp_fur" data-cmp="fur" aria-label="Pelage : autre couleur" title="Autre couleur"></div></div>
+              <div class="set-row"><div class="sl"><b>Yeux</b><span>Leur couleur</span></div>
+                <div class="swatches"><button class="swatch" data-bunny="eyes" data-value="#0b0d12" style="background:#0b0d12" aria-label="Yeux : Noir" title="Noir"></button><button class="swatch" data-bunny="eyes" data-value="#4a2c17" style="background:#4a2c17" aria-label="Yeux : Brun" title="Brun"></button><button class="swatch" data-bunny="eyes" data-value="#1c4f9c" style="background:#1c4f9c" aria-label="Yeux : Bleu" title="Bleu"></button><button class="swatch" data-bunny="eyes" data-value="#1e7a46" style="background:#1e7a46" aria-label="Yeux : Vert" title="Vert"></button><button class="swatch" data-bunny="eyes" data-value="#ffffff" style="background:#ffffff" aria-label="Yeux : Blanc" title="Blanc"></button><input type="color" class="color" id="cmp_eyes" data-cmp="eyes" aria-label="Yeux : autre couleur" title="Autre couleur"></div></div>
+              <div class="set-row"><div class="sl"><b>Accent</b><span>Accessoires et bulles</span></div>
+                <div class="swatches"><button class="swatch" data-bunny="accent" data-value="#c6f24e" style="background:#c6f24e" aria-label="Accent : Lime" title="Lime"></button><button class="swatch" data-bunny="accent" data-value="#ff8a3d" style="background:#ff8a3d" aria-label="Accent : Carotte" title="Carotte"></button><button class="swatch" data-bunny="accent" data-value="#a78bfa" style="background:#a78bfa" aria-label="Accent : Violet" title="Violet"></button><button class="swatch" data-bunny="accent" data-value="#53d4f0" style="background:#53d4f0" aria-label="Accent : Cyan" title="Cyan"></button><button class="swatch" data-bunny="accent" data-value="#ff5470" style="background:#ff5470" aria-label="Accent : Framboise" title="Framboise"></button><input type="color" class="color" id="cmp_accent" data-cmp="accent" aria-label="Accent : autre couleur" title="Autre couleur"></div></div>
+              <div class="set-row"><div class="sl"><b>Accessoire</b><span>Un seul à la fois</span></div>
+                <span class="selectwrap"><select id="cmp_accessory" data-cmp="accessory" aria-label="Accessoire"></select><span class="ic" data-ic="chevd"></span></span></div>
+              <div class="set-row"><div class="sl"><b>Taille</b><span>Sur le bureau</span></div>
+                <div class="seg" role="group" aria-label="Taille"><button data-bunny="size" data-value="s">Petit</button><button data-bunny="size" data-value="m">Moyen</button><button data-bunny="size" data-value="l">Grand</button></div></div>
+              <div class="set-row col"><div class="sl"><b>Personnalité</b><span>Comment il te parle, quand tu discutes avec lui sur le bureau (facultatif)</span></div>
+                <textarea class="txt-input" id="cmp_personality" data-cmp="personality" rows="2" maxlength="600" placeholder="Ex. : joyeux, me tutoie, réponses très courtes, un brin d’humour." aria-label="Personnalité"></textarea></div>
+              <div class="set-row"><div class="sl"><b>Raccourci clavier</b><span>Ctrl + Maj + B (⌘ + Maj + B sur Mac) ouvre le petit chat</span></div>
+                <button class="switch" id="cmp_shortcut" data-bunny-switch="shortcut" role="switch" aria-checked="true" aria-label="Raccourci clavier"></button></div>
+            </div>
+          </div>
+
+          <div class="cmp-voice">
+            <div>
+              <h4>Sa voix</h4>
+              <div class="set-row"><div class="sl"><b>Parler à voix haute</b><span>Il lit les réponses à tes demandes faites sur le bureau</span></div>
+                <button class="switch" id="cmp_voice_enabled" data-bunny-switch="voice_enabled" role="switch" aria-checked="true" aria-label="Voix"></button></div>
+              <div class="set-row"><div class="sl"><b>Type de voix</b><span id="cmpEngineHint"></span></div>
+                <div class="seg" role="group" aria-label="Type de voix"><button data-bunny="voice_engine" data-value="system">Ordinateur</button><button data-bunny="voice_engine" data-value="piper">Piper</button><button data-bunny="voice_engine" data-value="server">Serveur local</button></div></div>
+              <div data-engine="system">
+                <div class="set-row"><div class="sl"><b>Voix installée</b><span>Les voix de Windows, macOS ou Linux</span></div>
+                  <span class="selectwrap"><select id="cmp_voice_name" data-cmp="voice_name" aria-label="Voix de l’ordinateur"></select><span class="ic" data-ic="chevd"></span></span></div>
+              </div>
+              <div data-engine="piper">
+              <div class="set-row"><div class="sl"><b>Programme Piper</b><span>piper.exe (Windows) ou piper</span><span class="file-name" id="cmp_piper_path">Aucun</span></div>
+                <div class="btn-pair"><button class="btn sm" data-bunny-pick="piper_path"><span class="ic" data-ic="folder"></span>Choisir</button><button class="btn sm" data-bunny-clear="piper_path" aria-label="Programme Piper : retirer" title="Retirer"><span class="ic" data-ic="x"></span></button></div></div>
+              <div class="set-row"><div class="sl"><b>Voix (.onnx)</b><span>Le fichier .onnx.json doit être à côté</span><span class="file-name" id="cmp_piper_voice">Aucun</span></div>
+                <div class="btn-pair"><button class="btn sm" data-bunny-pick="piper_voice"><span class="ic" data-ic="folder"></span>Choisir</button><button class="btn sm" data-bunny-clear="piper_voice" aria-label="Voix (.onnx) : retirer" title="Retirer"><span class="ic" data-ic="x"></span></button></div></div>
+                <details class="help"><summary>Installer Piper et une voix française</summary>
+                  <p>Avec Python installé, dans un terminal :</p>
+                  <pre>pip install piper-tts
+python -m piper_tts.download_voices fr_FR-siwis-medium</pre>
+                  <p>Choisis ensuite le programme <code>piper</code> (dossier <code>Scripts</code> de Python sous Windows) et le fichier <code>.onnx</code> téléchargé. La voix fonctionne ensuite sans Internet.</p>
+                </details>
+              </div>
+              <div data-engine="server">
+                <div class="set-row col"><div class="sl"><b>Adresse du serveur de voix</b><span>Un serveur compatible « OpenAI /v1/audio/speech » sur ta machine ou ton réseau local (Chatterbox, LocalAI, openedai-speech…). C’est par là que passent les voix clonées.</span></div>
+                  <input class="txt-input" id="cmp_tts_url" data-cmp="tts_url" placeholder="http://127.0.0.1:4123" spellcheck="false" autocomplete="off" aria-label="Adresse du serveur de voix"></div>
+                <div class="set-row"><div class="sl"><b>Nom de la voix</b><span>Celui que ton serveur attend</span></div>
+                  <input class="txt-input short" id="cmp_tts_voice" data-cmp="tts_voice" placeholder="alloy" spellcheck="false" autocomplete="off" aria-label="Nom de la voix"></div>
+                <div class="set-row"><div class="sl"><b>Modèle de voix</b><span>Si ton serveur en propose plusieurs</span></div>
+                  <input class="txt-input short" id="cmp_tts_model" data-cmp="tts_model" placeholder="tts-1" spellcheck="false" autocomplete="off" aria-label="Modèle de voix"></div>
+              </div>
+              <div class="set-row col"><div class="sl"><b>Débit</b><span>Plus lent ou plus rapide</span></div>
+                <div class="range-row"><input type="range" data-cmp="voice_rate" id="cmp_voice_rate" min="0.6" max="1.8" step="0.05" aria-label="Débit"><span class="range-val" id="cmp_voice_rate_val"></span></div></div>
+              <div class="set-row col"><div class="sl"><b>Hauteur</b><span>Plus grave ou plus aiguë : un Bunny tout petit ou tout grand</span></div>
+                <div class="range-row"><input type="range" data-cmp="voice_pitch" id="cmp_voice_pitch" min="0.6" max="1.8" step="0.05" aria-label="Hauteur"><span class="range-val" id="cmp_voice_pitch_val"></span></div></div>
+              <div class="set-row col"><div class="sl"><b>Volume</b><span></span></div>
+                <div class="range-row"><input type="range" data-cmp="volume" id="cmp_volume" min="0" max="1" step="0.05" aria-label="Volume"><span class="range-val" id="cmp_volume_val"></span></div></div>
+              <div class="set-row"><div class="sl"><b>Essai</b><span>Écoute la voix avec ces réglages</span></div>
+                <button class="btn sm acc" data-bunny-test><span class="ic" data-ic="play"></span>Écouter</button></div>
+            </div>
+            <div>
+              <h4>Lui parler au micro</h4>
+              <p class="set-desc">La parole est transcrite sur ta machine par whisper.cpp. Le bouton micro apparaît dans le petit chat une fois les deux fichiers choisis. Sans eux, le micro reste bloqué.</p>
+              <div class="set-row"><div class="sl"><b>Programme whisper-cli</b><span>Fourni avec whisper.cpp</span><span class="file-name" id="cmp_whisper_path">Aucun</span></div>
+                <div class="btn-pair"><button class="btn sm" data-bunny-pick="whisper_path"><span class="ic" data-ic="folder"></span>Choisir</button><button class="btn sm" data-bunny-clear="whisper_path" aria-label="Programme whisper-cli : retirer" title="Retirer"><span class="ic" data-ic="x"></span></button></div></div>
+              <div class="set-row"><div class="sl"><b>Modèle Whisper</b><span>Fichier ggml-….bin</span><span class="file-name" id="cmp_whisper_model">Aucun</span></div>
+                <div class="btn-pair"><button class="btn sm" data-bunny-pick="whisper_model"><span class="ic" data-ic="folder"></span>Choisir</button><button class="btn sm" data-bunny-clear="whisper_model" aria-label="Modèle Whisper : retirer" title="Retirer"><span class="ic" data-ic="x"></span></button></div></div>
+              <div class="set-row"><div class="sl"><b>Langue parlée</b><span>Ou détection automatique</span></div>
+                <span class="selectwrap"><select id="cmp_whisper_lang" data-cmp="whisper_lang" aria-label="Langue parlée"><option value="fr">Français</option><option value="en">Anglais</option><option value="es">Espagnol</option><option value="de">Allemand</option><option value="it">Italien</option><option value="pt">Portugais</option><option value="auto">Automatique</option></select><span class="ic" data-ic="chevd"></span></span></div>
+              <details class="help"><summary>Installer whisper.cpp</summary>
+                <p>Télécharge la version pour ton système sur la page des versions de <code>ggml-org/whisper.cpp</code> (sous Windows : <code>whisper-bin-x64.zip</code>), puis un modèle comme <code>ggml-small.bin</code> depuis le lien donné dans sa documentation.</p>
+              </details>
+            </div>
+          </div>
+        </div>
+
         <div class="set-card" id="engineCard">
           <h3><span class="ic" data-ic="terminal"></span>Moteur d’IA</h3>
           <p class="set-desc">Le programme qui fait tourner le modèle sur ta machine.</p>
@@ -240,6 +328,17 @@
             <span class="selectwrap"><select id="setCtx"><option value="0">Automatique</option><option value="4096">4 096 tokens</option><option value="8192">8 192 tokens</option><option value="16384">16 384 tokens</option><option value="32768">32 768 tokens</option><option value="65536">65 536 tokens</option><option value="131072">131 072 tokens</option><option value="262144">262 144 tokens</option></select><span class="ic" data-ic="chevd"></span></span></div>
           <div class="set-row"><div class="sl"><b>Réflexion approfondie</b><span>Pour les modèles qui savent réfléchir avant de répondre</span></div>
             <button class="switch violet" id="swThinkDef" data-act="set-think" role="switch" aria-checked="false" aria-label="Réflexion par défaut"></button></div>
+        </div>
+
+        <div class="set-card">
+          <h3><span class="ic" data-ic="layers"></span>Compétences &amp; outils</h3>
+          <p class="set-desc">Apprends de nouvelles choses à Bunny. Écris « /nom » dans le chat pour appeler une compétence.</p>
+          <div class="set-row col"><div class="probe" id="extList" aria-live="polite"></div></div>
+          <div class="set-row col"><div class="presets">
+            <button class="btn sm" data-act="ext-open"><span class="ic" data-ic="folder"></span>Ouvrir le dossier</button>
+            <button class="btn sm" data-act="ext-examples"><span class="ic" data-ic="plus"></span>Ajouter les exemples</button>
+            <button class="btn sm" data-act="ext-refresh"><span class="ic" data-ic="refresh"></span>Actualiser</button>
+          </div></div>
         </div>
 
         <div class="set-card">
@@ -278,7 +377,7 @@
           <p class="set-desc">Ces actions peuvent être annulées depuis la notification qui suit.</p>
           <div class="set-row"><div class="sl"><b>Vider l’atelier</b><span>Supprime tous les fichiers du dossier de travail</span></div>
             <button class="btn sm ghost-red" data-act="clear-vfs"><span class="ic" data-ic="trash"></span>Vider</button></div>
-          <div class="set-row"><div class="sl"><b>Réinitialiser ELY</b><span>Efface réglages, benchmark et notes des modèles. Les modèles installés et l’atelier restent.</span></div>
+          <div class="set-row"><div class="sl"><b>Réinitialiser ELY</b><span>Efface réglages, benchmark et notes des modèles. Les modèles installés, l’atelier et la personnalisation de Bunny restent.</span></div>
             <button class="btn sm ghost-red" data-act="reset-app"><span class="ic" data-ic="refresh"></span>Réinitialiser</button></div>
         </div>
       </div>
@@ -308,10 +407,14 @@
 
 <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 <script src="common.js"></script>
+<script src="bunny-art.js"></script>
+<script src="speech-text.js"></script>
+<script src="companion-voice.js"></script>
 <script src="chat.js"></script>
 <script src="models.js"></script>
 <script src="machine.js"></script>
 <script src="settings.js"></script>
+<script src="companion-settings.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

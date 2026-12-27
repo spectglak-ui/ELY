@@ -166,7 +166,11 @@ function go(page) {
     renderBench();
     renderModels(true);
   }
-  if (page === 'settings') paintRange($('#setTemp'));
+  if (page === 'settings') {
+    paintRange($('#setTemp'));
+    refreshExtensions();
+    refreshCompanion();
+  }
   saveUi();
   refreshState();
 }
@@ -240,6 +244,9 @@ document.addEventListener('click', (e) => {
     case 'clear-vfs': wipeWorkspaceAsk(); break;
     case 'reset-app': resetAppAsk(); break;
     case 'choose-dir': chooseWorkdir(); break;
+    case 'ext-open': act('extensionsOpen', {}); break;
+    case 'ext-examples': addExtensionExamples(); break;
+    case 'ext-refresh': refreshExtensions(); break;
     case 'open-dir': act('workspaceOpen', {}); break;
     default: break;
   }
@@ -330,7 +337,17 @@ function bindControls() {
   renderSendBtn();
   resetThread();
   S.streamStart = 0;
-  window.ely.on('chat', onChat);
+  // Les événements reçus avant la transcription y figurent déjà : on ne les traite pas deux fois.
+  let chatReady = false;
+  window.ely.on('chat', (ev) => { if (chatReady) onChat(ev); });
+  api('transcript').then(loadTranscript).catch(() => {}).finally(() => { chatReady = true; });
+  window.ely.on('navigate', ({ page }) => {
+    go(page);
+    // La carte de Bunny est la première des réglages : on repart du haut.
+    if (page === 'settings') $('#page-settings').scrollTop = 0;
+  });
+  window.ely.on('companion', applyCompanion);
+  initCompanionSettings();
   go(S.page);
   refreshState().then(() => {
     // Première ouverture sans aucun modèle : on commence par la bibliothèque plutôt que par une conversation vide.

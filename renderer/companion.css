@@ -1,0 +1,82 @@
+/* Bunny sur le bureau : fond transparent, seuls les éléments utiles sont peints. */
+@font-face{font-family:'Inter';src:url(fonts/inter-latin-wght-normal.woff2) format('woff2');font-weight:100 900;font-display:swap}
+@font-face{font-family:'Space Grotesk';src:url(fonts/space-grotesk-latin-wght-normal.woff2) format('woff2');font-weight:300 700;font-display:swap}
+@font-face{font-family:'JetBrains Mono';src:url(fonts/jetbrains-mono-latin-wght-normal.woff2) format('woff2');font-weight:100 800;font-display:swap}
+:root{
+  --acc:#c6f24e; --ink:#0d1017; --bubble:#141824; --line:#2d3550; --tx:#eef1f8; --tx2:#a6aec2; --tx3:#7a849e;
+  --red:#ff5470; --green:#3ddc97; --carrot:#ff8a3d;
+  --shadow:0 6px 18px rgba(0,0,0,.34),0 1px 3px rgba(0,0,0,.3);
+}
+*{margin:0;padding:0;box-sizing:border-box;scrollbar-width:none}
+::-webkit-scrollbar{width:0;height:0}
+html,body{width:100%;height:100%;overflow:hidden;background:transparent!important}
+body{font:13.5px/1.5 'Inter',system-ui,sans-serif;color:var(--tx);color-scheme:dark;user-select:none}
+button,textarea{font:inherit;color:inherit}
+button{background:none;border:none;cursor:pointer}
+[hidden]{display:none!important}
+svg{display:block}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+
+.buddy{position:absolute;cursor:grab;touch-action:none;-webkit-user-drag:none;outline:none}
+.buddy:focus-visible{outline:2px dashed var(--acc);border-radius:30%}
+body.dragging .buddy{cursor:grabbing}
+
+.chat{position:absolute;display:flex;flex-direction:column;justify-content:flex-end;gap:8px;min-height:0}
+.chat[data-vert="down"]{justify-content:flex-start}
+body.dragging .chat,body.dragging .say{visibility:hidden}
+
+.bar{flex:none;display:flex;align-items:center;gap:7px;align-self:stretch;padding:5px 6px 5px 12px;border-radius:99px;background:var(--bubble);border:1px solid var(--line);box-shadow:var(--shadow)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--green);flex:none}
+.dot.busy{background:var(--acc);animation:blinkdot 1s ease-in-out infinite}
+.dot.wait{background:var(--carrot);animation:blinkdot 1s ease-in-out infinite}
+@keyframes blinkdot{50%{opacity:.3}}
+.who{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px;white-space:nowrap;overflow:hidden}
+.who b{font-family:'Space Grotesk',sans-serif;font-size:13px}
+.who span{font-size:11px;color:var(--tx3);overflow:hidden;text-overflow:ellipsis}
+.ib{width:28px;height:28px;flex:none;border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--tx2)}
+.ib:hover{background:#222a3d;color:var(--tx)}
+.ib.off{color:var(--red)}
+
+.msgs{flex:0 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:7px;margin:-4px -12px;padding:8px 12px 14px}
+.msgs.more{-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 26px)}
+.msgs>*{flex:none;max-width:92%;animation:pop .22s cubic-bezier(.34,1.4,.64,1)}
+@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.96)}}
+.m-user,.m-bunny{padding:8px 12px;border-radius:16px;box-shadow:var(--shadow);overflow-wrap:anywhere;user-select:text;cursor:auto}
+.m-user{align-self:flex-end;background:var(--acc);color:var(--ink);border-bottom-right-radius:5px;white-space:pre-wrap}
+.m-bunny{align-self:flex-start;background:var(--bubble);border:1px solid var(--line);border-bottom-left-radius:5px}
+.m-bunny pre,.tool pre{font:11.5px/1.45 'JetBrains Mono',ui-monospace,monospace;background:#0a0c12;border:1px solid var(--line);border-radius:8px;padding:7px 9px;margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto;user-select:text;scrollbar-width:thin}
+.m-bunny code{font-family:'JetBrains Mono',monospace;font-size:.9em;background:#0a0c12;border-radius:4px;padding:0 4px}
+.m-note{align-self:center;font-size:11.5px;color:var(--tx2);background:var(--bubble);border:1px solid var(--line);border-radius:12px;padding:5px 11px;text-align:center}
+.m-note.err{color:#ffd0d8;border-color:var(--red)}
+.typing{align-self:flex-start;display:flex;gap:4px;padding:11px 14px;background:var(--bubble);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
+.typing i{width:6px;height:6px;border-radius:50%;background:var(--tx2);animation:blinkdot 1s infinite}
+.typing i:nth-child(2){animation-delay:.2s}.typing i:nth-child(3){animation-delay:.4s}
+
+.tool{align-self:stretch;max-width:100%!important;background:var(--bubble);border:1px solid var(--line);border-radius:14px;padding:8px 11px;box-shadow:var(--shadow);font-size:12px}
+.tool.pending{border-color:var(--carrot)}
+.tool-head{display:flex;align-items:center;gap:8px;color:var(--tx2)}
+.tool-head b{flex:1;min-width:0;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st{font-size:11px;color:var(--tx3);white-space:nowrap}
+.tool.ok .st{color:var(--green)}.tool.error .st,.tool.refused .st{color:var(--red)}.tool.pending .st{color:var(--carrot)}
+.tool pre{user-select:text}
+.tw-file{color:var(--acc)}
+.tool details summary{cursor:pointer;color:var(--tx3);font-size:11px;margin-top:4px}
+.tool .btns{display:flex;gap:7px;margin-top:8px}
+.tool .btns button,.undo{flex:1;padding:6px 10px;border-radius:9px;border:1px solid var(--line);font-weight:600;font-size:12px}
+.tool .btns .yes{background:var(--acc);color:var(--ink);border-color:transparent}
+.tool .btns .no{color:var(--red)}
+.tool .btns button:disabled{opacity:.45;cursor:default}
+.undo{margin-top:7px;width:100%}
+
+.ask{flex:none;display:flex;align-items:flex-end;gap:6px;padding:5px 5px 5px 6px;border-radius:22px;background:var(--bubble);border:1px solid var(--line);box-shadow:var(--shadow)}
+.ask:focus-within{border-color:var(--acc)}
+.ask textarea{flex:1;min-width:0;background:none;border:none;outline:none;resize:none;padding:5px 6px;max-height:92px;user-select:text;line-height:1.4}
+.ask .send{background:var(--acc);color:var(--ink)}
+.ask .send:hover{background:var(--acc);filter:brightness(1.08);color:var(--ink)}
+#micBtn.on{background:var(--red);color:#fff;animation:blinkdot 1.1s infinite}
+
+.say{position:absolute;max-width:280px;text-align:left;padding:9px 13px;border-radius:16px;background:var(--bubble);border:1px solid var(--line);box-shadow:var(--shadow);animation:pop .22s cubic-bezier(.34,1.4,.64,1);overflow-wrap:anywhere}
+.say.ask-mode{border-color:var(--carrot)}
+
+body.still *{animation:none!important;transition:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

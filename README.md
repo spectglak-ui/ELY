@@ -27,7 +27,11 @@ ELY est une application de bureau avec sa propre fenêtre et son installeur. Ell
 2. **Elle installe et teste les modèles** : une note sur 100 mesurée sur ton ordinateur, pas une promesse de fiche technique.
 3. **Elle te laisse travailler avec Bunny**, un agent qui lit, cherche et écrit des fichiers dans un dossier de travail, avec ton accord pour tout ce qui modifie quelque chose.
 
+ HEAD
 L'interface est en français. Elle ne contacte aucun serveur : seul le moteur de modèles que tu choisis (Ollama, ou un serveur de ton réseau) télécharge ou exécute quoi que ce soit.
+
+L'interface est en français. Elle ne contacte aucun serveur : seul le moteur de modèles que tu choisis (Ollama, ou un serveur de ton réseau) télécharge ou exécute quoi que ce soit, avec en option un serveur de voix de ton réseau pour Bunny.
+ 63c9089 (ELY 2.2.0 : Bunny sur le bureau, compétences, outils et corrections)
 
 ## Sommaire
 
@@ -36,6 +40,10 @@ L'interface est en français. Elle ne contacte aucun serveur : seul le moteur de
 - [Premiers pas](#premiers-pas)
 - [Choisir son moteur : Ollama ou serveur compatible OpenAI](#choisir-son-moteur--ollama-ou-serveur-compatible-openai)
 - [Bunny et ton contrôle](#bunny-et-ton-contrôle)
+ HEAD
+
+- [Bunny sur le bureau](#bunny-sur-le-bureau)
+ 63c9089 (ELY 2.2.0 : Bunny sur le bureau, compétences, outils et corrections)
 - [Sécurité et vie privée](#sécurité-et-vie-privée)
 - [Où sont mes données ?](#où-sont-mes-données-)
 - [Architecture](#architecture)
@@ -53,6 +61,10 @@ L'interface est en français. Elle ne contacte aucun serveur : seul le moteur de
 | **Installation guidée** | Téléchargement via Ollama avec progression, vitesse et annulation. |
 | **Test d'un modèle** | Une note sur 100 : 60 pour l'usage des outils (5 mises en situation), 15 pour la logique, 25 pour la vitesse. La note mesurée remplace l'estimation. |
 | **Agent Bunny** | Boucle d'agent jusqu'à 12 étapes, 8 outils, réponses en direct, raisonnement affiché à part, bouton Arrêter. |
+ HEAD
+
+| **Bunny sur le bureau** | Un compagnon animé et personnalisable, sans fenêtre, avec un petit chat, une voix et le micro en option. |
+ 63c9089 (ELY 2.2.0 : Bunny sur le bureau, compétences, outils et corrections)
 | **Contrôle** | Trois politiques d'autorisation, annulation des modifications de fichiers, dossier de travail confiné. |
 | **Supervision en direct** | Processeur, mémoire, carte graphique, VRAM, température, tokens par seconde, processus du moteur. |
 | **Deux moteurs** | Ollama (par défaut) ou n'importe quel serveur compatible OpenAI : Basalt, llama.cpp, LM Studio, vLLM. |
@@ -132,10 +144,25 @@ Réglages → **Politique d'autorisation** :
 
 Dans tous les cas, les fichiers lus ou écrits restent dans le dossier de travail : les chemins qui en sortent, y compris par un lien symbolique, sont refusés. Les **commandes** s'exécutent avec tes droits et ne sont pas confinées au dossier, d'où l'accord demandé par défaut. Une modification de fichier s'annule depuis la carte de l'outil.
 
+ HEAD
 ## Sécurité et vie privée
 
 - **Aucun envoi de données.** ELY n'a ni compte, ni télémétrie, ni mise à jour automatique. Les connexions de fond de Chromium (mises à jour de composants, synchronisation, correcteur orthographique en ligne) sont désactivées, et vérifiées avec un journal réseau.
 - **Fenêtre cloisonnée.** `sandbox`, `contextIsolation`, pas de `nodeIntegration`, toutes les permissions web refusées, navigation et nouvelles fenêtres bloquées, politique CSP stricte (`connect-src 'none'` côté interface).
+
+## Bunny sur le bureau
+
+Réglages → **Bunny sur le bureau** pose Bunny sur ton bureau, sans fenêtre ni fond. Un clic ouvre un petit chat relié au même agent et à la même conversation qu'ELY. Tu peux changer son nom, ses couleurs, son accessoire, sa taille, son caractère et sa voix (voix du système, Piper ou serveur de voix local). Détails dans [AMELIORATIONS.md](AMELIORATIONS.md).
+
+## Compétences et outils personnalisés
+
+Tu peux apprendre de nouvelles choses à Bunny avec des fichiers de consignes (`/nom` dans le chat) et des outils déclarés en JSON. Voir [AMELIORATIONS.md](AMELIORATIONS.md).
+
+## Sécurité et vie privée
+
+- **Aucun envoi de données.** ELY n'a ni compte, ni télémétrie, ni mise à jour automatique. Les connexions de fond de Chromium (mises à jour de composants, synchronisation, correcteur orthographique en ligne) sont désactivées, et vérifiées avec un journal réseau.
+- **Fenêtre cloisonnée.** `sandbox`, `contextIsolation`, pas de `nodeIntegration`, permissions web refusées (seule exception : le micro pour Bunny, si tu configures la reconnaissance vocale), navigation et nouvelles fenêtres bloquées, politique CSP stricte (`connect-src 'none'` côté interface).
+ 63c9089 (ELY 2.2.0 : Bunny sur le bureau, compétences, outils et corrections)
 - **Pont IPC en liste blanche.** L'interface n'appelle qu'une trentaine d'actions nommées, et le processus principal vérifie l'origine de chaque appel. Tout texte venu d'un modèle ou d'un serveur est échappé avant affichage.
 - **Un seul lien externe** : la page de téléchargement d'Ollama.
 - **Modèles locaux uniquement.** Les modèles « cloud » d'Ollama sont volontairement écartés du catalogue.
@@ -146,6 +173,10 @@ Dans tous les cas, les fichiers lus ou écrits restent dans le dossier de travai
 | Quoi | Où |
 |---|---|
 | Réglages, benchmark, notes des modèles | `~/.ely` (Windows : `%USERPROFILE%\.ely`) |
+ HEAD
+
+| Personnalisation et place de Bunny | `~/.ely/companion.json` |
+ 63c9089 (ELY 2.2.0 : Bunny sur le bureau, compétences, outils et corrections)
 | Dossier de travail de Bunny | `~/ELY-Atelier` par défaut |
 | Fichiers mis de côté par « Vider l'atelier » | `~/.ely/corbeille` |
 | Modèles | Gérés par Ollama (`~/.ollama/models`) |
@@ -192,7 +223,11 @@ git clone https://github.com/TON-COMPTE/ely.git
 cd ely
 npm install
 npm start          # lance ELY
+ HEAD
 npm test           # 44 tests, sans modèle ni réseau
+
+npm test           # 79 tests, sans modèle ni réseau
+ 63c9089 (ELY 2.2.0 : Bunny sur le bureau, compétences, outils et corrections)
 ```
 
 Construire les installeurs :
@@ -202,7 +237,18 @@ npm run dist:linux            # AppImage + .deb dans dist/
 npm run dist:win-installer    # installeur Windows (nécessite makensis ; fonctionne aussi depuis Linux)
 ```
 
+ HEAD
 Le workflow `.github/workflows/build.yml` fabrique les installeurs Windows, macOS (`.dmg` Intel et Apple Silicon, signature ad hoc) et Linux : onglet **Actions** → *Construire les installeurs* → *Run workflow*, ou pousse une étiquette `v*`. Les fichiers sont à récupérer dans *Artifacts*.
+
+Le workflow `.github/workflows/build.yml` fabrique les installeurs Windows, macOS (`.dmg` Intel et Apple Silicon, signature ad hoc) et Linux, puis publie une **Release** avec les fichiers et leurs empreintes SHA-256 :
+
+```bash
+git tag v2.1.0           # l'étiquette doit correspondre à la version de package.json
+git push origin v2.1.0
+```
+
+Pour un simple essai sans Release : onglet **Actions** → *Construire les installeurs* → *Run workflow*. Les fichiers sont alors dans *Artifacts*.
+ 63c9089 (ELY 2.2.0 : Bunny sur le bureau, compétences, outils et corrections)
 
 Variables utiles : `ELY_OLLAMA_URL` (autre adresse d'Ollama), `ELY_DATA_DIR` (autre dossier de réglages), `ELY_DEVTOOLS=1` (outils de développement), `ELY_NO_SANDBOX=1` (certains environnements Linux).
 
@@ -218,7 +264,11 @@ Des idées, pas des promesses :
 - [ ] Historique des conversations enregistré, mémoire persistante
 - [ ] Lecture de PDF et de documents Word, résumé automatique quand le contexte se remplit
 - [ ] Contrôle d'applications à l'écran, avec liste d'applications autorisées, accord à chaque action et arrêt d'urgence
+ HEAD
 - [ ] Voix locale
+
+- [x] Voix locale (Bunny sur le bureau)
+ 63c9089 (ELY 2.2.0 : Bunny sur le bureau, compétences, outils et corrections)
 
 Principe retenu pour le web : après toute lecture de contenu venu d'internet, les actions sensibles redemandent ton accord, même en mode « Tout autoriser », pour limiter les consignes cachées dans les pages.
 
@@ -228,6 +278,10 @@ Principe retenu pour le web : après toute lecture de contenu venu d'internet, l
 - Le catalogue de modèles est un instantané : les nouveaux modèles n'y apparaissent qu'avec une mise à jour d'ELY. Un modèle déjà présent dans Ollama s'affiche quand même.
 - Les notes estimées sont une approximation. Seul **Tester** donne une note mesurée, et elle reflète l'usage d'agent sur un échantillon court, pas la qualité générale du modèle.
 - Le connecteur OpenAI repose sur ce que le serveur sait faire : sans appel d'outils, Bunny peut discuter mais pas agir. Le test de connexion le dit.
+ HEAD
+
+- Bunny sur le bureau n'a été essayé que sous Linux, sur écran virtuel.
+ 63c9089 (ELY 2.2.0 : Bunny sur le bureau, compétences, outils et corrections)
 - Linux est testé sous un écran virtuel, macOS n'est construit que par le workflow GitHub et n'a pas été essayé.
 
 ## Licence et remerciements

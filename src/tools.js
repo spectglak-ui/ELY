@@ -6,6 +6,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+const config = require('./config');
+
 const MAX_OUTPUT = 12000;
 const SENSITIVE = ['write_file', 'edit_file', 'run_command'];
 
@@ -59,6 +61,12 @@ function realpathLoose(target, depth = 0) {
 
 const fold = (p) => (process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p);
 
+/** Vrai si `child` est `parent` lui-même ou se trouve dedans. */
+function contains(parent, child) {
+  const rel = path.relative(fold(parent), fold(child));
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
+}
+
 class Workspace {
   constructor(root) {
     root = String(root || '');
@@ -66,15 +74,21 @@ class Workspace {
     fs.mkdirSync(root, { recursive: true });
     this.root = realpathLoose(root);
     if (path.dirname(this.root) === this.root) throw new ToolError('Le dossier de travail ne peut pas être la racine du disque.');
+    // « Vider l'atelier » déplace tout le contenu : un dossier trop large mettrait en danger tes documents.
+    if (contains(this.root, realpathLoose(os.homedir()))) {
+      throw new ToolError('Le dossier de travail ne peut pas être ton dossier personnel (ni un dossier qui le contient). Choisis un sous-dossier.');
+    }
+    const data = realpathLoose(config.dataDir());
+    if (contains(this.root, data) || contains(data, this.root)) {
+      throw new ToolError('Le dossier de travail ne peut pas contenir les réglages d\u2019ELY, ni s\u2019y trouver.');
+    }
   }
 
   /** Chemin réel, en refusant tout ce qui sort du dossier de travail. */
   resolve(relative) {
     if (typeof relative !== 'string' || relative.includes('\0')) throw new ToolError('Chemin non valide.');
     const target = realpathLoose(path.resolve(this.root, relative || '.'));
-    const rel = path.relative(fold(this.root), fold(target));
-    const inside = rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
-    if (!inside) throw new ToolError('Accès refusé : ce chemin sort du dossier de travail.');
+    if (!contains(this.root, target)) throw new ToolError('Accès refusé : ce chemin sort du dossier de travail.');
     return target;
   }
 
@@ -131,15 +145,16 @@ function readFile(ws, args) {
   return part || '(vide)';
 }
 
-function searchFiles(ws, args) {
+async function searchFiles(ws, args, { cancelled = () => false } = {}) {
   const query = required(args, 'query').toLowerCase();
   if (!query) throw new ToolError('Texte à chercher vide.');
   const hits = [];
   const skip = new Set(['.git', 'node_modules', '__pycache__', '.venv']);
   const deadline = Date.now() + 15000;
   let seen = 0;
+  let pause = Date.now();
   const stopped = () => hits.concat(['(recherche interrompue : trop de résultats ou de fichiers)']).join('\n');
-  const walk = (folder) => {
+  const walk = async (folder) => {
     let entries;
     try {
       entries = fs.readdirSync(folder, { withFileTypes: true });
@@ -150,12 +165,17 @@ function searchFiles(ws, args) {
       const full = path.join(folder, entry.name);
       if (entry.isDirectory()) {
         if (skip.has(entry.name)) continue;
-        const inner = walk(full);
+        const inner = await walk(full);
         if (inner) return inner;
         continue;
       }
       seen += 1;
-      if (seen > 3000 || Date.now() > deadline || hits.length >= 40) return stopped();
+      if (seen > 3000 || Date.now() > deadline || hits.length >= 40 || cancelled()) return stopped();
+      // On rend la main régulièrement : la fenêtre et le bouton Arrêter restent réactifs.
+      if (Date.now() - pause > 30) {
+        await new Promise((resume) => setImmediate(resume));
+        pause = Date.now();
+      }
       const relative = path.relative(ws.root, full);
       let text;
       try {
@@ -175,7 +195,7 @@ function searchFiles(ws, args) {
     }
     return null;
   };
-  const early = walk(ws.root);
+  const early = await walk(ws.root);
   return early || hits.join('\n') || 'Aucun résultat.';
 }
 
@@ -202,14 +222,21 @@ function editFile(ws, args) {
   if (!fs.existsSync(target) || !fs.statSync(target).isFile()) throw new ToolError('Fichier introuvable.');
   let text;
   try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(target));
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(target));
   } catch {
     throw new ToolError('Fichier non UTF-8 : modification refusée pour ne pas l\u2019abîmer.');
   }
-  const count = countOf(text, oldText);
+  let from = oldText;
+  let to = newText;
+  // Fichier Windows (CRLF) : les modèles écrivent des fins de ligne simples.
+  if (!countOf(text, from) && text.includes('\r\n')) {
+    from = oldText.replace(/\r?\n/g, '\r\n');
+    to = newText.replace(/\r?\n/g, '\r\n');
+  }
+  const count = countOf(text, from);
   if (count !== 1) throw new ToolError(`Le passage à remplacer doit apparaître une seule fois (trouvé ${count} fois).`);
-  const at = text.indexOf(oldText);
-  fs.writeFileSync(target, text.slice(0, at) + newText + text.slice(at + oldText.length), 'utf8');
+  const at = text.indexOf(from);
+  fs.writeFileSync(target, text.slice(0, at) + to + text.slice(at + from.length), 'utf8');
   return `Fichier modifié : ${ws.relative(target)}.`;
 }
 
@@ -223,28 +250,32 @@ function killTree(child) {
   } catch { /* déjà terminé */ }
 }
 
-function runCommand(ws, args, { cancelled = () => false, timeout = 60000 } = {}) {
-  const command = required(args, 'command');
-  // Sous Windows, on force l'UTF-8 pour que les accents de la sortie soient lisibles.
-  const line = process.platform === 'win32' ? 'chcp 65001>nul & ' + command : command;
+/** Attend la fin d'un processus : sortie limitée, délai maximal, arrêt à la demande. */
+function collectProcess(child, { cancelled = () => false, timeout = 60000 } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(line, {
-      shell: true, cwd: ws.root, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
-      detached: process.platform !== 'win32',
-    });
     let output = '';
     let note = '';
+    let done = false;
+    let grace = null;
     const collect = (chunk) => {
-      output += chunk.toString('utf8');
+      output += chunk;
       if (output.length > MAX_OUTPUT * 4) output = output.slice(-MAX_OUTPUT * 2);
     };
-    child.stdout.on('data', collect);
-    child.stderr.on('data', collect);
+    // setEncoding recolle les accents coupés entre deux blocs.
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.setEncoding('utf8');
+      stream.on('data', collect);
+    }
     const finish = (code) => {
+      if (done) return;
+      done = true;
       clearInterval(poll);
       clearTimeout(timer);
+      clearTimeout(grace);
+      child.stdout.destroy();
+      child.stderr.destroy();
       const text = output.length > MAX_OUTPUT ? output.slice(-MAX_OUTPUT) : output;
-      resolve(`Code de sortie : ${code}\n${text || '(aucune sortie)'}${note}`);
+      resolve({ ok: code === 0 && !note, text: `Code de sortie : ${code}\n${text || '(aucune sortie)'}${note}` });
     };
     const timer = setTimeout(() => {
       note = `\n(arrêtée après ${Math.round(timeout / 1000)} s)`;
@@ -261,7 +292,36 @@ function runCommand(ws, args, { cancelled = () => false, timeout = 60000 } = {})
       finish(null);
     });
     child.on('close', (code) => finish(code === null ? 'interrompu' : code));
+    // Un processus détaché peut garder la sortie ouverte : on ne l'attend pas indéfiniment.
+    child.on('exit', (code) => {
+      grace = setTimeout(() => {
+        killTree(child);
+        finish(code === null ? 'interrompu' : code);
+      }, 500);
+    });
   });
+}
+
+/** Lance un programme dans le dossier de travail. Sans `shell`, les arguments ne sont jamais interprétés. */
+function spawnIn(ws, program, argv, { shell = false, env } = {}) {
+  return spawn(program, argv, {
+    shell, env, cwd: ws.root, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+    detached: process.platform !== 'win32',
+  });
+}
+
+function runShell(ws, args, options) {
+  const command = required(args, 'command');
+  const windows = process.platform === 'win32';
+  // Sous Windows, on force l'UTF-8 pour que les accents de la sortie soient lisibles. cmd cherche d'abord
+  // les programmes dans le dossier courant : on l'en empêche, sinon un « chcp.bat » déposé dans l'atelier s'exécuterait.
+  const line = windows ? '"%SystemRoot%\\System32\\chcp.com" 65001>nul & ' + command : command;
+  const env = windows ? { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } : undefined;
+  return collectProcess(spawnIn(ws, line, [], { shell: true, env }), options);
+}
+
+async function runCommand(ws, args, options) {
+  return (await runShell(ws, args, options)).text;
 }
 
 function timeString() {
@@ -270,18 +330,23 @@ function timeString() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`;
 }
 
-async function execute(name, args, ws, hardwareInfo, options = {}) {
+/** Exécute un outil intégré. `ok` dit s'il a réussi, sans avoir à deviner d'après le texte. */
+async function executeDetailed(name, args, ws, hardwareInfo, options = {}) {
   args = args && typeof args === 'object' ? args : {};
   try {
-    if (name === 'system_info') return JSON.stringify(hardwareInfo || {});
-    if (name === 'current_time') return timeString();
-    if (name === 'run_command') return await runCommand(ws, args, options);
+    if (name === 'system_info') return { ok: true, text: JSON.stringify(hardwareInfo || {}) };
+    if (name === 'current_time') return { ok: true, text: timeString() };
+    if (name === 'run_command') return await runShell(ws, args, options);
     const handler = { list_files: listFiles, read_file: readFile, search_files: searchFiles, write_file: writeFile, edit_file: editFile }[name];
-    if (!handler) return `Erreur : outil inconnu « ${name} ».`;
-    return handler(ws, args);
+    if (!handler) return { ok: false, text: `Erreur : outil inconnu « ${name} ».` };
+    return { ok: true, text: await handler(ws, args, options) };
   } catch (err) {
-    return `Erreur : ${err instanceof ToolError ? err.message : (err.code ? `${err.code} ${err.message}` : err.message)}`;
+    return { ok: false, text: `Erreur : ${err instanceof ToolError ? err.message : (err.code ? `${err.code} ${err.message}` : err.message)}` };
   }
 }
 
-module.exports = { DEFINITIONS, SENSITIVE, Workspace, ToolError, execute, runCommand, realpathLoose };
+async function execute(name, args, ws, hardwareInfo, options) {
+  return (await executeDetailed(name, args, ws, hardwareInfo, options)).text;
+}
+
+module.exports = { DEFINITIONS, SENSITIVE, Workspace, ToolError, execute, executeDetailed, runCommand, collectProcess, spawnIn, realpathLoose, contains };

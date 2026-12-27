@@ -109,26 +109,6 @@ function renderSendBtn() {
 const thread = () => $('#thread');
 const chatEl = () => $('#chat');
 
-/** Mini-Markdown : tout le texte est d'abord échappé, puis quelques balises sûres sont ajoutées. */
-function mdLite(source) {
-  const segments = String(source).split('```');
-  return segments.map((seg, i) => {
-    if (i % 2 === 1) {
-      return '<pre class="md-code">' + esc(seg.replace(/^[A-Za-z0-9_+.-]*\n/, '').replace(/\n$/, '')) + '</pre>';
-    }
-    return esc(seg)
-      .replace(/`([^`\n]+)`/g, '<code>$1</code>')
-      .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/^\s*[-*] /gm, '• ')
-      .replace(/\n/g, '<br>');
-  }).join('');
-}
-function hlJSON(obj) {
-  let h = esc(JSON.stringify(obj, null, 2));
-  h = h.replace(/&quot;([^&]+?)&quot;(\s*:)/g, '<span class="k">&quot;$1&quot;</span>$2')
-    .replace(/(:\s*)&quot;([\s\S]*?)&quot;/g, '$1<span class="s">&quot;$2&quot;</span>');
-  return h;
-}
 function statsHTML(m) {
   const parts = [];
   if (m.stats) {
@@ -143,43 +123,6 @@ function actionsHTML(actions) {
   return '<div class="msg-actions">' + actions.map((x) => '<button class="btn sm" data-page="' + esc(x.page) + '">' + esc(x.label) + ic('chevr', 13) + '</button>').join('') + '</div>';
 }
 
-const TOOLS = {
-  list_files: ['Lister un dossier', 'folder'],
-  read_file: ['Lire un fichier', 'eye'],
-  search_files: ['Chercher dans les fichiers', 'search'],
-  write_file: ['Écrire un fichier', 'file'],
-  edit_file: ['Modifier un fichier', 'file'],
-  run_command: ['Exécuter une commande', 'terminal'],
-  system_info: ['Lire les infos de la machine', 'cpu'],
-  current_time: ['Lire la date et l’heure', 'info'],
-};
-const toolMeta = (name) => TOOLS[name] || [name || 'Outil', 'terminal'];
-
-function toolArgsHTML(t) {
-  const a = t.args || {};
-  const str = (v) => (typeof v === 'string' ? v : JSON.stringify(v));
-  if (t.name === 'write_file') return '<span class="tw-file">' + esc(str(a.path ?? '')) + '</span>\n\n' + esc(str(a.content ?? ''));
-  if (t.name === 'edit_file') {
-    return '<span class="tw-file">' + esc(str(a.path ?? '')) + '</span>\n\nRemplacer :\n' + esc(str(a.old_text ?? '')) + '\n\nPar :\n' + esc(str(a.new_text ?? ''));
-  }
-  if (t.name === 'run_command') return '$ ' + esc(str(a.command ?? ''));
-  return hlJSON(a);
-}
-function toolCopyText(t) {
-  const a = t.args || {};
-  if (t.name === 'write_file') return String(a.path ?? '') + '\n\n' + String(a.content ?? '');
-  if (t.name === 'run_command') return String(a.command ?? '');
-  return JSON.stringify(a, null, 2);
-}
-function toolChip(status) {
-  switch (status) {
-    case 'pending': return '<span class="chip warn"><span class="cdot"></span>En attente</span>';
-    case 'running': return '<span class="chip run"><span class="cdot"></span>En cours</span>';
-    case 'ok': return '<span class="chip ok">' + ic('check', 11) + 'Terminé</span>';
-    case 'refused': return '<span class="chip err">' + ic('x', 11) + 'Refusé</span>';
-    default: return '<span class="chip err">' + ic('alert', 11) + 'Erreur</span>';
-  }
-}
 function toolNodeHTML(m) {
   const t = m.tool;
   const [title, icon] = toolMeta(t.name);
@@ -348,14 +291,75 @@ function noteToken() {
     if (span > 0.2) S.liveTps = Math.round((S.tokenTimes.length - 1) / span);
   }
 }
-function toolStatusOf(result) {
-  if (/^Refus[ée]/i.test(result) || /^Annul[ée]/i.test(result)) return 'refused';
-  if (/^Erreur/i.test(result)) return 'error';
-  return 'ok';
+/** La conversation est la même dans ELY et avec Bunny sur le bureau. */
+let remoteTurn = false;          // la demande en cours vient du bureau : c'est Bunny qui fait les sons
+let stashedThread = null;
+const cue = (name) => { if (!remoteTurn) sfx(name); };
+function toThreadMessage(item) {
+  if (item.kind === 'tool') {
+    const { id, name, args, command, status, result, undoable, undone } = item;
+    return { id: uid(), role: 'tool', ts: item.ts, tool: { id, name, args: args || {}, command, status, result, undoable, undone } };
+  }
+  return { id: uid(), role: item.kind, ts: item.ts, text: item.text };
+}
+/** Une fenêtre ouverte après coup reprend la conversation là où elle en est. */
+function loadTranscript(past) {
+  if (!past || !past.items.length) return;
+  S.thread = [welcomeMessage(), ...past.items.map(toThreadMessage)];
+  renderChat();
+  if (past.busy) {
+    setStreaming(true);
+    // La réponse en cours d'écriture continue dans le même message.
+    const last = S.thread[S.thread.length - 1];
+    if (last.role === 'agent') {
+      const node = thread().querySelector('[data-mid="' + CSS.escape(last.id) + '"]');
+      node.classList.add('streaming');
+      const span = node.querySelector('.msg-text');
+      span.style.whiteSpace = 'pre-wrap';
+      span.textContent = last.text;
+      live.agent = { m: last, node, span };
+    }
+  }
+  syncPendingUI();
 }
 
 function onChat(ev) {
   switch (ev.type) {
+    case 'user':
+      remoteTurn = ev.source !== 'main';
+      if (remoteTurn) addMessage({ id: uid(), role: 'user', ts: Date.now(), text: ev.text });
+      break;
+    case 'decision': {
+      const m = findTool(ev.id);
+      if (m && m.tool.status === 'pending') {
+        m.tool.status = 'running';
+        replaceMsgNode(m);
+        syncPendingUI();
+      }
+      break;
+    }
+    case 'undone': {
+      const m = findTool(ev.id);
+      if (m) {
+        m.tool.undone = true;
+        replaceMsgNode(m);
+      }
+      break;
+    }
+    case 'reset':
+      if (ev.source !== 'main') {
+        stashedThread = S.thread;
+        resetThread();
+      }
+      break;
+    case 'restore':
+      if (ev.source !== 'main' && stashedThread) {
+        S.thread = stashedThread;
+        stashedThread = null;
+        renderChat();
+        syncPendingUI();
+      }
+      break;
     case 'start':
       setStreaming(true);
       S.numCtx = ev.num_ctx || S.numCtx;
@@ -387,11 +391,11 @@ function onChat(ev) {
       finishAgent(null, false);
       const m = {
         id: uid(), role: 'tool', ts: Date.now(),
-        tool: { id: ev.id, name: ev.name, args: ev.args || {}, status: ev.needs_approval ? 'pending' : 'running', result: null, undoable: false },
+        tool: { id: ev.id, name: ev.name, args: ev.args || {}, command: ev.command || '', status: ev.needs_approval ? 'pending' : 'running', result: null, undoable: false },
       };
       addMessage(m);
       if (ev.needs_approval) {
-        sfx('ask');
+        cue('ask');
         autoScroll(true);
       }
       syncPendingUI();
@@ -402,16 +406,16 @@ function onChat(ev) {
       if (!m) break;
       const t = m.tool;
       t.result = String(ev.result ?? '');
-      t.status = toolStatusOf(t.result);
+      t.status = ev.status || toolStatusOf(t.result);
       t.undoable = !!ev.undoable && t.status === 'ok';
       replaceMsgNode(m);
       if (t.status === 'refused') {
-        sfx('no');
+        cue('no');
         bunnyFor('refused', 2400);
       } else if (t.status === 'error') {
-        sfx('err');
+        cue('err');
       } else {
-        sfx(t.name === 'write_file' || t.name === 'edit_file' || t.name === 'run_command' ? 'ok' : 'tick');
+        cue(t.name === 'write_file' || t.name === 'edit_file' || t.name === 'run_command' ? 'ok' : 'tick');
       }
       if (t.undoable) {
         const file = (t.args && t.args.path) || '';
@@ -428,13 +432,13 @@ function onChat(ev) {
       S.ctxUsed = ev.context_used || S.ctxUsed;
       S.numCtx = ev.num_ctx || S.numCtx;
       updateCtx();
-      sfx('done');
+      cue('done');
       if (!pendingTools().length) bunnyFor('happy', 2200);
       break;
     case 'stopped':
       finishThink();
       finishAgent(null, true);
-      sfx('stop');
+      cue('stop');
       break;
     case 'notice':
       addMessage({ id: uid(), role: 'notice', text: ev.text });
@@ -487,6 +491,7 @@ async function sendText(raw) {
     return;
   }
   const input = $('#input');
+  remoteTurn = false;
   const userMsg = { id: uid(), role: 'user', ts: Date.now(), text };
   // Une conversation qui ne contient que l'accueil local repart d'une page propre.
   addMessage(userMsg);

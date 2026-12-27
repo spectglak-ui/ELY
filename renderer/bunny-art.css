@@ -1,0 +1,85 @@
+/* Animations de Bunny sur le bureau. L'état est donné par data-state sur .buddy.
+ * Les mouvements permanents (respiration, sommeil) utilisent steps() : quelques images par seconde suffisent,
+ * au lieu de redessiner Bunny 60 fois par seconde toute la journée. */
+.buddy svg{display:block;width:100%;height:100%;overflow:visible}
+/* Contour dessiné (et non une ombre filtrée, coûteuse à recalculer) : Bunny reste lisible sur un fond clair. */
+.buddy .bx-line{stroke:rgba(9,12,20,.42);stroke-width:1.8;stroke-linejoin:round;paint-order:stroke}
+.buddy .bx-shadow{fill:#000;opacity:.28;transform-box:fill-box;transform-origin:center;animation:bshadow 4.6s steps(9) infinite}
+.buddy .bx-float{animation:bfloat 4.6s steps(9) infinite;transform-origin:50px 86px}
+.buddy .bx-ear{transform-box:fill-box;transform-origin:50% 100%;transition:transform .45s cubic-bezier(.34,1.5,.64,1)}
+.buddy .bx-ear path{transform-box:fill-box;transform-origin:50% 100%}
+.buddy .bx-ear-l path{animation:btwitchL 6.3s steps(4) infinite}
+.buddy .bx-ear-r path{animation:btwitchR 7.9s steps(4) infinite}
+.buddy .bx-gaze{transition:transform .16s ease-out}
+.buddy .bx-eyes-open{transform-box:fill-box;transform-origin:center;animation:bblink 5.2s steps(2) infinite}
+.buddy .bx-eyes-happy,.buddy .bx-eyes-sleep,.buddy .bx-mouth,.buddy .bx-dots,.buddy .bx-zzz,.buddy .bx-badge,.buddy .bx-halo{display:none}
+.buddy .bx-mouth{transform-box:fill-box;transform-origin:center}
+
+/* réfléchit */
+.buddy[data-state="think"] .bx-dots{display:block}
+.buddy[data-state="think"] .bx-dots circle{animation:bdot 1.1s ease-in-out infinite}
+.buddy[data-state="think"] .bx-dots circle:nth-child(2){animation-delay:.15s}
+.buddy[data-state="think"] .bx-dots circle:nth-child(3){animation-delay:.3s}
+.buddy[data-state="think"] .bx-ear-l path{animation:bwiggle 1.1s ease-in-out infinite}
+.buddy[data-state="think"] .bx-ear-r path{animation:bwiggle 1.1s ease-in-out .55s infinite}
+
+/* attend un accord */
+.buddy[data-state="ask"] .bx-badge{display:block}
+.buddy[data-state="ask"] .bx-ping{animation:bping 1.3s ease-out infinite}
+.buddy[data-state="ask"] .bx-jump{animation:bhop 1.3s ease-in-out infinite;transform-origin:50px 86px}
+.buddy[data-state="ask"] .bx-ear-r{transform:rotate(16deg)}
+
+/* content */
+.buddy[data-state="happy"] .bx-eyes-open{display:none}
+.buddy[data-state="happy"] .bx-eyes-happy{display:block}
+.buddy[data-state="happy"] .bx-jump{animation:bhop .55s ease-out 3;transform-origin:50px 86px}
+
+/* refus ou erreur : les oreilles tombent */
+.buddy[data-state="sad"] .bx-ear-l{transform:rotate(-48deg)}
+.buddy[data-state="sad"] .bx-ear-r{transform:rotate(48deg)}
+.buddy[data-state="sad"] .bx-gaze{transform:translate(0,3px)!important}
+.buddy[data-state="sad"] .bx-float{animation-duration:8s}
+
+/* parle */
+.buddy[data-state="talk"] .bx-mouth{display:block}
+.buddy[data-state="talk"] .bx-ear-l path{animation:bwiggle 1.6s ease-in-out infinite}
+
+/* écoute : oreilles dressées */
+.buddy[data-state="listen"] .bx-ear-l{transform:scaleY(1.14) rotate(4deg)}
+.buddy[data-state="listen"] .bx-ear-r{transform:scaleY(1.14) rotate(-4deg)}
+.buddy[data-state="listen"] .bx-halo{display:block;transform-box:fill-box;transform-origin:center;animation:bhalo 1.4s ease-out infinite}
+
+/* dort */
+.buddy[data-state="sleep"] .bx-eyes-open{display:none}
+.buddy[data-state="sleep"] .bx-eyes-sleep{display:block}
+.buddy[data-state="sleep"] .bx-zzz{display:block}
+.buddy[data-state="sleep"] .bx-zzz text{font-family:'Space Grotesk',system-ui,sans-serif;font-weight:700;opacity:0;animation:bzz 3.6s steps(4) infinite}
+.buddy[data-state="sleep"] .bx-zzz text:nth-child(2){animation-delay:.6s}
+.buddy[data-state="sleep"] .bx-zzz text:nth-child(3){animation-delay:1.2s}
+.buddy[data-state="sleep"] .bx-ear-l{transform:rotate(-20deg)}
+.buddy[data-state="sleep"] .bx-ear-r{transform:rotate(20deg)}
+.buddy[data-state="sleep"] .bx-float,.buddy[data-state="sleep"] .bx-shadow,.buddy[data-state="sleep"] .bx-ear path,.buddy[data-state="sleep"] .bx-eyes-open{animation:none}
+
+/* porté par la souris */
+.buddy[data-state="drag"] .bx-ear-l{transform:rotate(-30deg)}
+.buddy[data-state="drag"] .bx-ear-r{transform:rotate(30deg)}
+.buddy[data-state="drag"] .bx-eyes-open{animation:none;transform:scale(1.18)}
+.buddy[data-state="drag"] .bx-float{animation:bswing .7s ease-in-out infinite;transform-origin:50px 20px}
+.buddy[data-state="drag"] .bx-shadow{opacity:.12}
+
+@keyframes bfloat{0%,100%{transform:translateY(0) scale(1,1)}50%{transform:translateY(-3px) scale(.988,1.018)}}
+@keyframes bshadow{0%,100%{transform:scaleX(1)}50%{transform:scaleX(.9)}}
+@keyframes btwitchL{0%,88%,100%{transform:rotate(0)}91%{transform:rotate(-9deg)}94%{transform:rotate(3deg)}}
+@keyframes btwitchR{0%,72%,100%{transform:rotate(0)}75%{transform:rotate(8deg)}78%{transform:rotate(-3deg)}}
+@keyframes bblink{0%,93%,100%{transform:scaleY(1)}95.5%{transform:scaleY(.08)}}
+@keyframes bwiggle{0%,100%{transform:rotate(-5deg)}50%{transform:rotate(6deg)}}
+@keyframes bdot{0%,100%{transform:translateY(0);opacity:.45}40%{transform:translateY(-4px);opacity:1}}
+@keyframes bping{0%{transform:scale(1);opacity:.9}100%{transform:scale(1.9);opacity:0}}
+@keyframes bhop{0%,100%{transform:translateY(0) scale(1,1)}30%{transform:translateY(-7px) scale(.97,1.04)}60%{transform:translateY(0) scale(1.05,.95)}}
+@keyframes bhalo{0%{transform:scale(.85);opacity:.9}100%{transform:scale(1.25);opacity:0}}
+@keyframes bzz{0%{opacity:0;transform:translateY(5px)}40%{opacity:1}100%{opacity:0;transform:translateY(-7px)}}
+@keyframes bswing{0%,100%{transform:rotate(-5deg)}50%{transform:rotate(5deg)}}
+
+.buddy.still *{animation:none!important;transition:none!important}
+.buddy.still[data-state="sleep"] .bx-zzz text{opacity:1}
+@media (prefers-reduced-motion:reduce){.buddy *{animation:none!important;transition:none!important}.buddy[data-state="sleep"] .bx-zzz text{opacity:1}}

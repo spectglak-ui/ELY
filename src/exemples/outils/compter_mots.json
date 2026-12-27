@@ -1,0 +1,10 @@
+{
+  "nom": "compter_mots",
+  "description": "Compte les mots, les lignes et les caractères d'un fichier texte du dossier de travail.",
+  "parametres": {
+    "fichier": { "type": "chemin", "description": "Chemin relatif du fichier", "obligatoire": true }
+  },
+  "commande": ["{node}", "{dossier}/compter_mots.js", "{fichier}"],
+  "delai_s": 30,
+  "accord": true
+}

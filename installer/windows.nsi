@@ -73,11 +73,35 @@ Function DirLeave
   ${EndIf}
 FunctionEnd
 
+; ELY peut rester ouvert sans fenêtre visible (Bunny sur le bureau) : ses fichiers sont alors verrouillés.
+!macro EnsureClosed UN
+Function ${UN}EnsureClosed
+  ${If} ${FileExists} "$0\${APP_EXE}"
+  retry:
+    ClearErrors
+    FileOpen $9 "$0\${APP_EXE}" a
+    ${If} ${Errors}
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "ELY est encore ouvert (Bunny est peut-être sur le bureau).$\r$\nFais un clic droit sur Bunny, puis « Quitter ELY », et réessaie." /SD IDCANCEL IDRETRY retry
+      Abort
+    ${EndIf}
+    FileClose $9
+  ${EndIf}
+FunctionEnd
+!macroend
+!insertmacro EnsureClosed ""
+!insertmacro EnsureClosed "un."
+
+Function un.onInit
+  StrCpy $0 "$INSTDIR"
+  Call un.EnsureClosed
+FunctionEnd
+
 Function .onInit
   ; Mise à jour : on retire d'abord l'ancienne version (réglages et fichiers de l'utilisateur conservés).
   ReadRegStr $0 HKCU "Software\ELY" "InstallDir"
   ${If} $0 != ""
   ${AndIf} ${FileExists} "$0\Uninstall.exe"
+    Call EnsureClosed
     ExecWait '"$0\Uninstall.exe" /S _?=$0'
     Delete "$0\Uninstall.exe"
     RMDir "$0"

@@ -125,6 +125,8 @@ const IC = {
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".5" fill="currentColor"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
   gauge: '<path d="M4 18a9 9 0 1 1 16 0"/><path d="M12 14l4-5"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  expand: '<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>',
 };
 const ic = (n, sz = 16) => '<svg class="ic" width="' + sz + '" height="' + sz + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (IC[n] || '') + '</svg>';
 function paintIcons(root) {
@@ -132,6 +134,74 @@ function paintIcons(root) {
     el.innerHTML = ic(el.dataset.ic, el.closest('.nav-btn') ? 17 : 16);
     el.style.display = 'inline-flex';
   });
+}
+
+/* ================= AFFICHAGE DES MESSAGES ET DES OUTILS ================= */
+// Partagé entre le chat d'ELY et celui de Bunny sur le bureau.
+/** Mini-Markdown : tout le texte est d'abord échappé, puis quelques balises sûres sont ajoutées. */
+function mdLite(source) {
+  const segments = String(source).split('```');
+  return segments.map((seg, i) => {
+    if (i % 2 === 1) {
+      return '<pre class="md-code">' + esc(seg.replace(/^[A-Za-z0-9_+.-]*\n/, '').replace(/\n$/, '')) + '</pre>';
+    }
+    return esc(seg)
+      .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/^\s*[-*] /gm, '• ')
+      .replace(/\n/g, '<br>');
+  }).join('');
+}
+function hlJSON(obj) {
+  let h = esc(JSON.stringify(obj, null, 2));
+  h = h.replace(/&quot;([^&]+?)&quot;(\s*:)/g, '<span class="k">&quot;$1&quot;</span>$2')
+    .replace(/(:\s*)&quot;([\s\S]*?)&quot;/g, '$1<span class="s">&quot;$2&quot;</span>');
+  return h;
+}
+const TOOLS = {
+  list_files: ['Lister un dossier', 'folder'],
+  read_file: ['Lire un fichier', 'eye'],
+  search_files: ['Chercher dans les fichiers', 'search'],
+  write_file: ['Écrire un fichier', 'file'],
+  edit_file: ['Modifier un fichier', 'file'],
+  run_command: ['Exécuter une commande', 'terminal'],
+  system_info: ['Lire les infos de la machine', 'cpu'],
+  current_time: ['Lire la date et l’heure', 'info'],
+  use_skill: ['Charger une compétence', 'sparkles'],
+};
+const toolMeta = (name) => TOOLS[name] || [name || 'Outil', 'terminal'];
+
+function toolArgsHTML(t) {
+  const a = t.args || {};
+  const str = (v) => (typeof v === 'string' ? v : JSON.stringify(v));
+  if (t.command) return '$ ' + esc(t.command);
+  if (t.name === 'write_file') return '<span class="tw-file">' + esc(str(a.path ?? '')) + '</span>\n\n' + esc(str(a.content ?? ''));
+  if (t.name === 'edit_file') {
+    return '<span class="tw-file">' + esc(str(a.path ?? '')) + '</span>\n\nRemplacer :\n' + esc(str(a.old_text ?? '')) + '\n\nPar :\n' + esc(str(a.new_text ?? ''));
+  }
+  if (t.name === 'run_command') return '$ ' + esc(str(a.command ?? ''));
+  return hlJSON(a);
+}
+function toolCopyText(t) {
+  const a = t.args || {};
+  if (t.command) return t.command;
+  if (t.name === 'write_file') return String(a.path ?? '') + '\n\n' + String(a.content ?? '');
+  if (t.name === 'run_command') return String(a.command ?? '');
+  return JSON.stringify(a, null, 2);
+}
+function toolChip(status) {
+  switch (status) {
+    case 'pending': return '<span class="chip warn"><span class="cdot"></span>En attente</span>';
+    case 'running': return '<span class="chip run"><span class="cdot"></span>En cours</span>';
+    case 'ok': return '<span class="chip ok">' + ic('check', 11) + 'Terminé</span>';
+    case 'refused': return '<span class="chip err">' + ic('x', 11) + 'Refusé</span>';
+    default: return '<span class="chip err">' + ic('alert', 11) + 'Erreur</span>';
+  }
+}
+function toolStatusOf(result) {
+  if (/^Refus[ée]/i.test(result) || /^Annul[ée]/i.test(result)) return 'refused';
+  if (/^Erreur/i.test(result)) return 'error';
+  return 'ok';
 }
 
 /* ================= ÉTAT DE L'INTERFACE ================= */

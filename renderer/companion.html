@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Bunny</title>
+<link rel="stylesheet" href="bunny-art.css">
+<link rel="stylesheet" href="companion.css">
+</head>
+<body>
+<!-- Aucun fond : seuls Bunny, ses bulles et la zone d'écriture sont dessinés. -->
+<main id="chat" class="chat" hidden aria-label="Petit chat">
+  <header class="bar" data-hit>
+    <span class="dot" id="dot"></span>
+    <span class="who"><b id="name">Bunny</b><span id="status">Prêt</span></span>
+    <button class="ib" id="muteBtn" type="button"></button>
+    <button class="ib" id="newBtn" type="button" title="Nouvelle conversation" aria-label="Nouvelle conversation"></button>
+    <button class="ib" id="openBtn" type="button" title="Ouvrir ELY" aria-label="Ouvrir ELY"></button>
+    <button class="ib" id="closeBtn" type="button" title="Fermer le chat (Échap)" aria-label="Fermer le chat"></button>
+  </header>
+  <div class="msgs" id="msgs" aria-live="polite"></div>
+  <form class="ask" id="form" data-hit>
+    <button class="ib" id="micBtn" type="button" hidden></button>
+    <textarea id="input" rows="1" maxlength="20000" placeholder="Écris à Bunny…" aria-label="Message"></textarea>
+    <button class="ib send" id="sendBtn" type="submit"></button>
+  </form>
+</main>
+<button class="say" id="bubble" type="button" data-hit hidden></button>
+<div class="buddy" id="buddy" data-state="idle" data-hit role="button" tabindex="0" aria-label="Bunny : ouvrir le petit chat"></div>
+<div id="toasts" hidden></div>
+<script src="common.js"></script>
+<script src="bunny-art.js"></script>
+<script src="speech-text.js"></script>
+<script src="companion-voice.js"></script>
+<script src="companion.js"></script>
+</body>
+</html>

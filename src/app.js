@@ -7,17 +7,21 @@ const path = require('node:path');
 
 const { Agent, contextSize, restore } = require('./agent');
 const bench = require('./bench');
+const companion = require('./companion');
 const config = require('./config');
 const { Ollama, EngineError, checkName } = require('./engine');
 const { OpenAICompat, normalizeUrl, checkModel } = require('./engine-openai');
 const evaluate = require('./evaluate');
+const extensions = require('./extensions');
 const hardware = require('./hardware');
 const { Monitor } = require('./monitor');
 const recommend = require('./recommend');
 const tools = require('./tools');
+const voice = require('./voice');
 const pkg = require('../package.json');
 
 const APPROVAL_TIMEOUT = 600000;
+const LOG_LIMIT = 200;
 const CONTEXT_SIZES = [0, 4096, 8192, 16384, 32768, 65536, 131072, 262144];
 const ACCENTS = ['lime', 'carrot', 'violet', 'cyan'];
 
@@ -69,9 +73,16 @@ class App {
     this.engineCache = { time: 0, value: { loaded: [] } };
     this.resetSnapshot = null;
     this.previousMessages = null;
+    this.previousUndo = null;
+    // Ce que les fenêtres affichent : une fenêtre ouverte après coup retrouve la conversation en cours.
+    this.log = [];
+    this.logAnswer = null;
+    this.previousLog = null;
+    this.companion = companion.load();
+    this.voiceJobs = new Set();
     // Le matériel est détecté dès le départ : les conseils existent avant le premier benchmark.
     this.detected = null;
-    hardware.detect().then((hw) => { this.detected = hw; }).catch(() => {});
+    this.detecting = hardware.detect().then((hw) => { this.detected = hw; return hw; }).catch(() => null);
   }
 
   emit(channel, payload) {
@@ -118,8 +129,13 @@ class App {
     return found;
   }
 
+  /** Le matériel déjà connu : le redétecter à chaque message est lent (PowerShell sous Windows). */
+  async machine() {
+    return this.hardware || this.detected || await this.detecting || hardware.detect();
+  }
+
   async numCtxFor(model) {
-    const hw = this.hardware || await hardware.detect();
+    const hw = await this.machine();
     const [gpu, cpu] = recommend.budgets(hw);
     // Avec un serveur externe, la vraie taille du contexte est réglée dans le serveur : on se fie au réglage d'ELY.
     if (this.engine.kind === 'openai') return this.settings.num_ctx || 32768;
@@ -278,13 +294,16 @@ class App {
     this.settings = next;
     config.save('settings.json', next);
     if (engineTouched) this.useEngine();
+    if ('animations' in changes || 'sounds' in changes) this.emit('companion', this.companionView());
     return next;
   }
 
   /** Dit si l'agent doit attendre l'accord de l'utilisateur pour cet outil. */
-  needsApproval(name) {
-    if (!tools.SENSITIVE.includes(name)) return false;
+  needsApproval(name, extra) {
     const policy = this.settings.policy;
+    // Outil ajouté par l'utilisateur : accord demandé, sauf s'il a écrit « "accord": false » dans son fichier.
+    if (extra && extra.has(name)) return policy !== 'all' && extra.confirms(name);
+    if (!tools.SENSITIVE.includes(name)) return false;
     if (policy === 'all') return false;
     if (policy === 'auto') return name === 'run_command';
     return true;
@@ -365,13 +384,76 @@ class App {
     return this.monitorBusy;
   }
 
+  // ---------------------------------------------------------------- journal affiché
+  record(event) {
+    const add = (item) => {
+      this.log.push({ ts: Date.now(), ...item });
+      while (this.log.length > LOG_LIMIT) this.log.shift();
+      return this.log[this.log.length - 1];
+    };
+    const tool = () => this.log.find((item) => item.kind === 'tool' && item.id === event.id);
+    switch (event.type) {
+      case 'user':
+        this.logAnswer = null;
+        add({ kind: 'user', text: event.text });
+        break;
+      case 'token':
+        if (!this.logAnswer) this.logAnswer = add({ kind: 'agent', text: '' });
+        this.logAnswer.text += event.text;
+        break;
+      case 'thinking':
+        this.logAnswer = null;
+        break;
+      case 'tool':
+        this.logAnswer = null;
+        add({
+          kind: 'tool', id: event.id, name: event.name, args: event.args, command: event.command || '',
+          status: event.needs_approval ? 'pending' : 'running', result: null, undoable: false,
+        });
+        break;
+      case 'tool_result': {
+        const item = tool();
+        if (item) Object.assign(item, { result: String(event.result).slice(0, 20001), status: event.status, undoable: !!event.undoable });
+        break;
+      }
+      case 'notice':
+        this.logAnswer = null;
+        add({ kind: 'notice', text: event.text });
+        break;
+      case 'end':
+        this.logAnswer = null;
+        for (const item of this.log) {
+          if (item.kind === 'tool' && (item.status === 'pending' || item.status === 'running')) {
+            Object.assign(item, { status: 'refused', result: item.result || 'Annulé.' });
+          }
+        }
+        break;
+      case 'done':
+      case 'stopped':
+        this.logAnswer = null;
+        break;
+      default:
+        break;
+    }
+  }
+
+  transcript() {
+    return { items: this.log.filter((item) => item.kind !== 'agent' || item.text.trim()), busy: !!this.chat };
+  }
+
   // ---------------------------------------------------------------- conversation
-  async sendMessage(text) {
+  /** `source` : la fenêtre qui envoie (« main » ou « companion »), pour que l'autre affiche aussi le message. */
+  async sendMessage(text, source) {
     text = String(text || '').trim();
     if (!text) throw new EngineError('Message vide.');
     if (text.length > 20000) throw new EngineError('Message trop long.');
     if (this.chat) throw new EngineError('Une réponse est déjà en cours.');
     if (this.evalJob.running || this.engineTest.running) throw new EngineError('Un test est en cours, patiente un instant.');
+    // Depuis le bureau, la fenêtre principale n'a peut-être jamais choisi de modèle.
+    if (source === 'companion' && !this.settings.model) {
+      const [first] = await this.engine.installedModels();
+      if (first) this.updateSettings({ model: first.name });
+    }
     const model = await this.findInstalled(this.settings.model);
     const caps = await this.capabilities(model.name, model.digest);
     let workspace;
@@ -381,12 +463,16 @@ class App {
       throw new EngineError(`Dossier de travail inutilisable : ${err.message}`);
     }
     const numCtx = await this.numCtxFor(model);
-    const hw = this.hardware || await hardware.detect();
+    const hw = await this.machine();
     if (this.chat) throw new EngineError('Une réponse est déjà en cours.');
 
     const controller = new AbortController();
     this.chat = { controller };
-    const emit = (event) => this.emit('chat', event);
+    const emit = (event) => {
+      this.record(event);
+      this.emit('chat', event);
+    };
+    const persona = source === 'companion' ? companion.persona(this.companion) : '';
     const approve = (id) => {
       let settle;
       const promise = new Promise((resolve) => { settle = resolve; });
@@ -401,13 +487,16 @@ class App {
       return () => promise;
     };
 
+    const extra = extensions.load();
+    if (source) emit({ type: 'user', text, source });
+    else this.record({ type: 'user', text });
     emit({ type: 'start', model: model.name, num_ctx: numCtx, thinks: caps.includes('thinking') && this.settings.think, has_tools: caps.includes('tools') });
     (async () => {
       try {
         await this.agent.run(text, {
-          model: model.name, capabilities: caps, workspace, hardware: hw, numCtx,
+          model: model.name, capabilities: caps, workspace, hardware: hw, numCtx, extensions: extra, persona,
           temperature: this.settings.temperature, think: this.settings.think,
-          emit, approve, needsApproval: (name) => this.needsApproval(name), signal: controller.signal, undo: this.undo,
+          emit, approve, needsApproval: (name) => this.needsApproval(name, extra), signal: controller.signal, undo: this.undo,
         });
       } catch (err) {
         emit({ type: 'error', text: err.message });
@@ -422,6 +511,10 @@ class App {
   approve(id, allow) {
     const decide = this.approvals.get(id);
     if (!decide) throw new EngineError('Cette demande n\u2019est plus active.');
+    const item = this.log.find((entry) => entry.kind === 'tool' && entry.id === id);
+    if (item && allow === true) item.status = 'running';
+    // L'autre fenêtre retire ses boutons avant que le résultat n'arrive.
+    this.emit('chat', { type: 'decision', id, allow: allow === true });
     decide(allow === true);
   }
 
@@ -429,18 +522,27 @@ class App {
     if (this.chat) this.chat.controller.abort();
   }
 
-  resetConversation() {
+  resetConversation(source) {
     if (this.chat) throw new EngineError('Arrête d\u2019abord la réponse en cours.');
     this.previousMessages = this.agent.messages;
+    this.previousUndo = new Map(this.undo);
     this.agent.reset();
     this.undo.clear();
+    this.previousLog = this.log;
+    this.log = [];
+    this.logAnswer = null;
+    if (source) this.emit('chat', { type: 'reset', source });
   }
 
-  restoreConversation() {
+  restoreConversation(source) {
     if (this.chat) throw new EngineError('Arrête d\u2019abord la réponse en cours.');
     if (!this.previousMessages) throw new EngineError('Rien à restaurer.');
     this.agent.messages = this.previousMessages;
+    for (const [id, snapshot] of this.previousUndo) this.undo.set(id, snapshot);
     this.previousMessages = null;
+    this.log = this.previousLog || [];
+    this.previousLog = null;
+    if (source) this.emit('chat', { type: 'restore', source });
   }
 
   /** Annule une écriture ou une modification de fichier faite par l'agent. */
@@ -449,6 +551,9 @@ class App {
     if (!snapshot) throw new EngineError('Cette modification ne peut plus être annulée.');
     restore(snapshot);
     this.undo.delete(id);
+    const item = this.log.find((entry) => entry.kind === 'tool' && entry.id === id);
+    if (item) item.undone = true;
+    this.emit('chat', { type: 'undone', id });
   }
 
   // ---------------------------------------------------------------- dossier de travail
@@ -490,15 +595,28 @@ class App {
     const ws = this.workspace();
     const entries = fs.readdirSync(ws.root);
     if (!entries.length) return { count: 0, token: '' };
+    // Les anciennes sauvegardes sont conservées : un second vidage ne détruit jamais le premier.
     const trash = path.join(config.dataDir(), 'corbeille');
     fs.mkdirSync(trash, { recursive: true, mode: 0o700 });
-    for (const old of fs.readdirSync(trash)) fs.rmSync(path.join(trash, old), { recursive: true, force: true });
-    const token = stamp();
+    const base = stamp();
+    let token = base;
+    for (let i = 2; fs.existsSync(path.join(trash, token)); i++) token = `${base}-${i}`;
     const folder = path.join(trash, token);
     fs.mkdirSync(folder, { mode: 0o700 });
-    for (const name of entries) moveEntry(path.join(ws.root, name), path.join(folder, name));
-    fs.writeFileSync(path.join(folder, '.origine'), ws.root);
+    fs.writeFileSync(folder + '.origine', ws.root);
+    const moved = [];
+    try {
+      for (const name of entries) {
+        moveEntry(path.join(ws.root, name), path.join(folder, name));
+        moved.push(name);
+      }
+    } catch (err) {
+      // Vidage impossible à mi-chemin : tout est remis en place.
+      for (const name of moved) moveEntry(path.join(folder, name), path.join(ws.root, name));
+      throw new EngineError(`Vidage annulé : ${err.message}`);
+    }
     this.undo.clear();
+    for (const item of this.log) if (item.kind === 'tool') item.undoable = false;
     return { count: entries.length, token };
   }
 
@@ -506,15 +624,21 @@ class App {
     if (!/^[0-9T-]{10,30}$/.test(String(token))) throw new EngineError('Rien à restaurer.');
     const folder = path.join(config.dataDir(), 'corbeille', token);
     if (!fs.existsSync(folder)) throw new EngineError('Rien à restaurer.');
-    const ws = this.workspace();
+    // On restaure dans le dossier d'origine, même si le dossier de travail a changé depuis.
+    let ws;
+    try {
+      ws = new tools.Workspace(fs.readFileSync(folder + '.origine', 'utf8'));
+    } catch {
+      ws = this.workspace();
+    }
     for (const name of fs.readdirSync(folder)) {
-      if (name === '.origine') continue;
-      const { name: base, ext } = path.parse(name);
+      const { name: stem, ext } = path.parse(name);
       let target = path.join(ws.root, name);
-      for (let i = 1; fs.existsSync(target); i++) target = path.join(ws.root, `${base} (restauré ${i})${ext}`);
+      for (let i = 1; fs.existsSync(target); i++) target = path.join(ws.root, `${stem} (restauré ${i})${ext}`);
       moveEntry(path.join(folder, name), target);
     }
     fs.rmSync(folder, { recursive: true, force: true });
+    fs.rmSync(folder + '.origine', { force: true });
   }
 
   /** Contenu texte du dossier de travail, pour l'export. */
@@ -554,6 +678,9 @@ class App {
     for (const name of ['settings.json', 'benchmark.json', 'results.json']) config.remove(name);
     this.agent.reset();
     this.undo.clear();
+    this.log = [];
+    this.logAnswer = null;
+    this.emit('chat', { type: 'reset', source: 'main' }); // Bunny efface aussi ce qu'il affiche
     return { token: 'reset' };
   }
 
@@ -623,8 +750,54 @@ class App {
     if (this.engineTestController) this.engineTestController.abort();
   }
 
+  // ---------------------------------------------------------------- Bunny sur le bureau
+  companionView() {
+    return { ...companion.publicView(this.companion), animations: this.settings.animations, sounds: this.settings.sounds };
+  }
+
+  updateCompanion(changes) {
+    const previous = this.companion;
+    this.companion = companion.update(previous, changes && typeof changes === 'object' ? changes : {});
+    this.saveCompanion(previous);
+    return this.companionView();
+  }
+
+  saveCompanion(previous) {
+    companion.save(this.companion);
+    this.emit('companion', this.companionView());
+    if (this.host.companionChanged) this.host.companionChanged(this.companion, previous);
+  }
+
+  /** Choix d'un programme ou d'un modèle de voix, uniquement par la boîte de dialogue du système. */
+  async pickCompanionFile(key) {
+    if (!companion.PATH_KEYS.includes(key)) throw new EngineError('Choix non prévu.');
+    if (!this.host.chooseFile) throw new EngineError('Choix de fichier indisponible.');
+    const chosen = await this.host.chooseFile(key, this.companion[key]);
+    if (chosen) {
+      const previous = this.companion;
+      this.companion = { ...previous, [key]: chosen };
+      this.saveCompanion(previous);
+    }
+    return this.companionView();
+  }
+
+  async voiceJob(work) {
+    const controller = new AbortController();
+    this.voiceJobs.add(controller);
+    try {
+      return await work(controller.signal);
+    } finally {
+      this.voiceJobs.delete(controller);
+    }
+  }
+
+  stopSpeaking() {
+    for (const controller of this.voiceJobs) controller.abort();
+  }
+
   /** Arrêt propre à la fermeture de la fenêtre. */
   async shutdown() {
+    this.stopSpeaking();
     this.stop();
     this.cancelEvaluation();
     this.cancelEngineTest();
@@ -657,11 +830,18 @@ class App {
       settings: (changes) => ({ settings: this.publicSettings(this.updateSettings(changes)) }),
       engineTest: () => this.startEngineTest(),
       cancelEngineTest: () => this.cancelEngineTest(),
-      send: ({ text }) => this.sendMessage(text),
+      send: ({ text }) => this.sendMessage(text, 'main'),
       approve: ({ id, allow }) => this.approve(id, allow),
       stop: () => this.stop(),
-      resetConversation: () => this.resetConversation(),
-      restoreConversation: () => this.restoreConversation(),
+      resetConversation: () => this.resetConversation('main'),
+      restoreConversation: () => this.restoreConversation('main'),
+      transcript: () => this.transcript(),
+      companion: () => this.companionView(),
+      companionSet: (changes) => this.updateCompanion(changes),
+      companionPick: ({ key }) => this.pickCompanionFile(key),
+      companionReset: () => { if (host.companionReset) host.companionReset(); },
+      speak: ({ text }) => this.voiceJob((signal) => voice.synthesize(text, this.companion, signal)),
+      stopSpeaking: () => this.stopSpeaking(),
       undoTool: ({ id }) => this.undoTool(id),
       workspaceInfo: () => this.workspaceInfo(),
       workspaceOpen: async () => {
@@ -673,6 +853,12 @@ class App {
         if (chosen) this.updateSettings({ workspace: chosen });
         return { path: chosen || null };
       },
+      extensions: () => extensions.load().summary(),
+      extensionsExamples: () => ({ added: extensions.installExamples() }),
+      extensionsOpen: async () => {
+        const error = await need(host.openPath, 'Ouverture du dossier')(extensions.ensureFolders().root);
+        if (error) throw new EngineError(error);
+      },
       workspaceWipe: () => this.wipeWorkspace(),
       workspaceRestore: ({ token }) => this.restoreWorkspace(token),
       exportWorkspace: async () => ({ saved: await need(host.saveText, 'Enregistrement')(`ely-atelier-${stamp()}.json`, JSON.stringify(this.exportWorkspace(), null, 2)) }),
@@ -680,6 +866,21 @@ class App {
       resetAll: () => this.resetAll(),
       undoReset: () => this.undoReset(),
       quit: async () => { if (host.quit) host.quit(); },
+    };
+  }
+
+  /** Les seules actions accessibles depuis Bunny sur le bureau : discuter, décider, rien d'autre à régler. */
+  companionApi() {
+    const all = this.api();
+    const allowed = ['approve', 'stop', 'undoTool', 'transcript', 'companion', 'speak', 'stopSpeaking'];
+    const api = Object.fromEntries(allowed.map((name) => [name, all[name]]));
+    return {
+      ...api,
+      send: ({ text }) => this.sendMessage(text, 'companion'),
+      resetConversation: () => this.resetConversation('companion'),
+      restoreConversation: () => this.restoreConversation('companion'),
+      mute: ({ muted }) => this.updateCompanion({ voice_enabled: !muted }),
+      transcribe: ({ audio }) => this.voiceJob(async (signal) => ({ text: await voice.transcribe(audio, this.companion, signal) })),
     };
   }
 }
