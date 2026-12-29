@@ -1,7 +1,7 @@
 {
   "name": "ely",
   "productName": "ELY",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "description": "Benchmark de la machine, choix des meilleurs modèles d'IA locaux et agent Bunny",
   "main": "main.js",
   "homepage": "https://example.org/ely",
