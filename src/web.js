@@ -13,8 +13,9 @@ const zlib = require('node:zlib');
 const { isLocalHost } = require('./engine-openai');
 
 const NAMES = ['web_fetch', 'web_search'];
-const PROVIDERS = ['ollama', 'searxng'];
+const PROVIDERS = ['ollama', 'searxng', 'duckduckgo'];
 const OLLAMA_SEARCH = 'https://ollama.com/api/web_search';
+const DUCKDUCKGO_SEARCH = 'https://html.duckduckgo.com/html/';
 const PAGE_CHARS = 6000;      // une page entière remplirait le contexte d'un petit modèle : on la lit par morceaux
 const MAX_BYTES = 2_000_000;  // après décompression
 const MAX_URL = 2000;
@@ -50,25 +51,39 @@ for (const [address, prefix] of [['2001::', 32], ['2001:db8::', 32], ['2002::', 
 }
 
 /** Les réseaux où cette machine est branchée : même avec des adresses publiques (en IPv6 surtout),
- *  la box et les appareils de la maison ne doivent pas être joignables. */
+ *  la box et les appareils de la maison ne doivent pas être joignables.
+ *  IPv4 et IPv6 sont séparés : sinon un masque IPv6 ::1/64 correspondrait aux adresses IPv4 mappées ::ffff:x.x.x.x. */
 function localNetworks(interfaces = os.networkInterfaces()) {
-  const list = new net.BlockList();
+  const v4 = new net.BlockList();
+  const v6 = new net.BlockList();
   for (const entry of Object.values(interfaces).flat()) {
-    if (!entry || !entry.cidr) continue;
+    if (!entry || !entry.cidr || entry.internal) continue;
     const [address, bits] = entry.cidr.split('/');
     const six = net.isIPv6(address);
-    const prefix = six ? Math.max(48, Math.min(Number(bits), 64)) : Math.max(8, Number(bits));
-    list.addSubnet(address, prefix, six ? 'ipv6' : 'ipv4');
+    if (six) {
+      const prefix = address === '::1' ? 128 : Math.max(48, Math.min(Number(bits), 64));
+      v6.addSubnet(address, prefix, 'ipv6');
+    } else if (net.isIPv4(address)) {
+      const prefix = Math.max(8, Number(bits));
+      v4.addSubnet(address, prefix, 'ipv4');
+    }
   }
-  return list;
+  return { v4, v6 };
+}
+
+function inBlockList(local, address, family) {
+  if (!local) return false;
+  if (typeof local.check === 'function') return local.check(address, family);
+  const list = family === 'ipv6' ? local.v6 : local.v4;
+  return list ? list.check(address, family) : false;
 }
 
 function publicAddress(address, local = localNetworks()) {
   const family = net.isIP(String(address));
   try {
-    if (family === 4) return !reserved4.check(address, 'ipv4') && !local.check(address, 'ipv4');
+    if (family === 4) return !reserved4.check(address, 'ipv4') && !inBlockList(local, address, 'ipv4');
     if (family === 6) {
-      return global6.check(address, 'ipv6') && !reserved6.check(address, 'ipv6') && !local.check(address, 'ipv6');
+      return global6.check(address, 'ipv6') && !reserved6.check(address, 'ipv6') && !inBlockList(local, address, 'ipv6');
     }
   } catch { /* adresse illisible : refusée */ }
   return false;
@@ -335,11 +350,13 @@ class Web {
 
   searchReady() {
     const s = this.settings();
+    if (s.web_provider === 'duckduckgo') return true;
     return s.web_provider === 'searxng' ? !!s.web_url : !!s.web_key;
   }
 
   searchHost() {
     const s = this.settings();
+    if (s.web_provider === 'duckduckgo') return new URL(DUCKDUCKGO_SEARCH).host;
     return new URL(s.web_provider === 'searxng' ? s.web_url : this.ollamaUrl).host;
   }
 
@@ -495,6 +512,7 @@ class Web {
   /** Recherche chez le service réglé par l'utilisateur. Aucune redirection : la clé ne part nulle part ailleurs. */
   async search(query, signal) {
     const s = this.settings();
+    if (s.web_provider === 'duckduckgo') return this.searchDuckDuckGo(query, signal);
     const searx = s.web_provider === 'searxng';
     const host = this.searchHost();
     let url = this.ollamaUrl;
@@ -544,6 +562,50 @@ class Web {
       .filter((r) => r && /^https?:\/\//i.test(String(r.url)))
       .slice(0, MAX_RESULTS)
       .map((r, i) => `${i + 1}. ${clean(r.title, 200) || '(sans titre)'}\n${clean(r.url, 500)}\n${clean(r.content || r.snippet, 500)}`.trim());
+    if (!results.length) return 'Aucun résultat.';
+    return `Résultats pour « ${query} » :\n${fenced(results.join('\n\n'))}\nPour lire une page : web_fetch avec son adresse.`;
+  }
+
+  async searchDuckDuckGo(query, signal) {
+    const url = new URL(DUCKDUCKGO_SEARCH);
+    url.searchParams.set('q', query);
+    let response;
+    try {
+      response = await fetch(url, {
+        method: 'GET',
+        signal,
+        redirect: 'error',
+        headers: {
+          'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) ELY/2.2',
+          accept: 'text/html,application/xhtml+xml',
+          'accept-language': 'fr,en;q=0.8',
+        },
+      });
+    } catch (err) {
+      if (signal.aborted) throw err;
+      throw new WebError(`DuckDuckGo ne répond pas (${(err.cause && err.cause.code) || err.message}).`);
+    }
+    if (!response.ok) {
+      if (response.body) await response.body.cancel();
+      throw new WebError(`DuckDuckGo a répondu ${response.status}.`);
+    }
+    const html = await response.text();
+    const results = [];
+    const linkRe = /<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+    let m;
+    while ((m = linkRe.exec(html)) && results.length < MAX_RESULTS) {
+      let href = decodeEntities(m[1]);
+      const uddg = /[?&]uddg=([^&]+)/.exec(href);
+      if (uddg) {
+        try { href = decodeURIComponent(uddg[1]); } catch { /* garde tel quel */ }
+      }
+      if (!/^https?:\/\//i.test(href)) continue;
+      const title = clean(decodeEntities(m[2].replace(/<[^>]+>/g, '')), 200) || '(sans titre)';
+      const after = html.slice(m.index + m[0].length, m.index + m[0].length + 900);
+      const snip = /class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>|class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/div>/i.exec(after);
+      const snippet = snip ? clean(decodeEntities((snip[1] || snip[2] || '').replace(/<[^>]+>/g, '')), 400) : '';
+      results.push(`${results.length + 1}. ${title}\n${clean(href, 500)}${snippet ? '\n' + snippet : ''}`);
+    }
     if (!results.length) return 'Aucun résultat.';
     return `Résultats pour « ${query} » :\n${fenced(results.join('\n\n'))}\nPour lire une page : web_fetch avec son adresse.`;
   }

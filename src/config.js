@@ -68,7 +68,7 @@ function loadSettings() {
     if (key in stored && typeof stored[key] === typeof DEFAULTS[key]) settings[key] = stored[key];
   }
   if (!ENGINES.includes(settings.engine)) settings.engine = DEFAULTS.engine;
-  if (!['ollama', 'searxng'].includes(settings.web_provider)) settings.web_provider = DEFAULTS.web_provider;
+  if (!['ollama', 'searxng', 'duckduckgo'].includes(settings.web_provider)) settings.web_provider = DEFAULTS.web_provider;
   settings.folders = (Array.isArray(settings.folders) ? settings.folders : [])
     .filter((folder) => folder && typeof folder.path === 'string')
     .map((folder) => ({ path: folder.path, write: folder.write === true }));

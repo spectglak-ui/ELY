@@ -7,6 +7,16 @@ const path = require('node:path');
 
 const config = require('./config');
 
+let systemPythonCache = undefined; // undefined = pas encore cherché
+let installedCache = null;         // { time, packages: Set<string> } | null
+let installedPending = null;
+const CACHE_TTL_MS = 60000;
+
+function invalidateCache() {
+  systemPythonCache = undefined;
+  installedCache = null;
+}
+
 function venvDir() {
   return path.join(config.dataDir(), 'venv');
 }
@@ -26,8 +36,37 @@ function venvReady() {
   }
 }
 
-/** Cherche un interpréteur Python 3 installé sur la machine. */
-function findSystemPython() {
+function runQuiet(cmd, args, timeout = 5000) {
+  return new Promise((resolve) => {
+    let out = '';
+    let err = '';
+    let settled = false;
+    const finish = (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ status: code, stdout: out, stderr: err });
+    };
+    let child;
+    try {
+      child = spawn(cmd, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch {
+      return resolve({ status: -1, stdout: '', stderr: '' });
+    }
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL'); } catch { /* ignoré */ }
+      finish(-1);
+    }, timeout);
+    child.stdout.on('data', (c) => { if (out.length < 200000) out += c.toString('utf8'); });
+    child.stderr.on('data', (c) => { if (err.length < 20000) err += c.toString('utf8'); });
+    child.on('error', () => finish(-1));
+    child.on('close', (code) => finish(code ?? -1));
+  });
+}
+
+/** Cherche un interpréteur Python 3 installé sur la machine (résultat mis en cache). */
+function findSystemPython(force = false) {
+  if (!force && systemPythonCache !== undefined) return systemPythonCache;
   const candidates = process.platform === 'win32'
     ? [['py', ['-3']], ['python', []], ['python3', []]]
     : [['python3', []], ['python', []]];
@@ -40,10 +79,33 @@ function findSystemPython() {
       });
       if (res.status === 0) {
         const version = `${res.stdout || ''} ${res.stderr || ''}`.trim();
-        if (/Python 3\./i.test(version)) return { command: cmd, args: prefix, version };
+        if (/Python 3\./i.test(version)) {
+          systemPythonCache = { command: cmd, args: prefix, version };
+          return systemPythonCache;
+        }
       }
     } catch { /* absent */ }
   }
+  systemPythonCache = null;
+  return null;
+}
+
+async function findSystemPythonAsync(force = false) {
+  if (!force && systemPythonCache !== undefined) return systemPythonCache;
+  const candidates = process.platform === 'win32'
+    ? [['py', ['-3']], ['python', []], ['python3', []]]
+    : [['python3', []], ['python', []]];
+  for (const [cmd, prefix] of candidates) {
+    const res = await runQuiet(cmd, [...prefix, '--version'], 4000);
+    if (res.status === 0) {
+      const version = `${res.stdout || ''} ${res.stderr || ''}`.trim();
+      if (/Python 3\./i.test(version)) {
+        systemPythonCache = { command: cmd, args: prefix, version };
+        return systemPythonCache;
+      }
+    }
+  }
+  systemPythonCache = null;
   return null;
 }
 
@@ -97,11 +159,12 @@ function runCommand(cmd, args, { onProgress = () => {}, signal, timeout = 900000
 
 async function ensureVenv({ onProgress = () => {}, signal } = {}) {
   if (venvReady()) return venvPython();
-  const sys = findSystemPython();
+  const sys = await findSystemPythonAsync();
   if (!sys) throw new Error('Python 3 est requis pour ce module mais n\u2019a pas été trouvé sur ta machine.');
   onProgress(`Création de l\u2019environnement isolé ELY (${sys.version})…`);
   await runCommand(sys.command, [...sys.args, '-m', 'venv', venvDir()], { onProgress, signal, timeout: 120000 });
   if (!venvReady()) throw new Error('L\u2019environnement Python ELY n\u2019a pas pu être créé.');
+  invalidateCache();
   return venvPython();
 }
 
@@ -109,15 +172,24 @@ async function installPackages(packages, { onProgress = () => {}, signal } = {})
   if (!Array.isArray(packages) || !packages.length) return;
   const py = await ensureVenv({ onProgress, signal });
   onProgress(`Installation des librairies : ${packages.join(', ')}…`);
-  await runCommand(py, ['-m', 'pip', 'install', '--upgrade', ...packages], { onProgress, signal, timeout: 1800000 });
+  try {
+    await runCommand(py, ['-m', 'pip', 'install', '--upgrade', ...packages], { onProgress, signal, timeout: 1800000 });
+  } finally {
+    installedCache = null;
+  }
 }
 
 async function uninstallPackages(packages, { onProgress = () => {}, signal } = {}) {
   if (!venvReady() || !Array.isArray(packages) || !packages.length) return;
-  await runCommand(venvPython(), ['-m', 'pip', 'uninstall', '-y', ...packages], { onProgress, signal, timeout: 180000 });
+  try {
+    await runCommand(venvPython(), ['-m', 'pip', 'uninstall', '-y', ...packages], { onProgress, signal, timeout: 180000 });
+  } finally {
+    installedCache = null;
+  }
 }
 
 function listInstalledSync() {
+  if (installedCache && Date.now() - installedCache.time < CACHE_TTL_MS) return installedCache.packages;
   if (!venvReady()) return new Set();
   try {
     const res = spawnSync(venvPython(), ['-m', 'pip', 'list', '--format=json'], {
@@ -127,14 +199,53 @@ function listInstalledSync() {
     });
     if (res.status !== 0) return new Set();
     const list = JSON.parse(res.stdout || '[]');
-    return new Set(list.map((item) => String(item.name || '').toLowerCase()));
+    const packages = new Set(list.map((item) => String(item.name || '').toLowerCase()));
+    installedCache = { time: Date.now(), packages };
+    return packages;
   } catch {
     return new Set();
   }
 }
 
+/** Liste les paquets installés dans le venv de façon asynchrone et mise en cache (ne bloque jamais l'interface). */
+async function listInstalled(force = false) {
+  if (!venvReady()) {
+    installedCache = { time: Date.now(), packages: new Set() };
+    return installedCache.packages;
+  }
+  if (!force && installedCache && Date.now() - installedCache.time < CACHE_TTL_MS) {
+    return installedCache.packages;
+  }
+  if (installedPending) return installedPending;
+  installedPending = (async () => {
+    try {
+      const res = await runQuiet(venvPython(), ['-m', 'pip', 'list', '--format=json'], 8000);
+      if (res.status !== 0) return installedCache ? installedCache.packages : new Set();
+      const list = JSON.parse(res.stdout || '[]');
+      const packages = new Set(list.map((item) => String(item.name || '').toLowerCase()));
+      installedCache = { time: Date.now(), packages };
+      return packages;
+    } catch {
+      return installedCache ? installedCache.packages : new Set();
+    } finally {
+      installedPending = null;
+    }
+  })();
+  return installedPending;
+}
+
 function status() {
   const sys = findSystemPython();
+  return {
+    system_python: sys ? sys.version : '',
+    system_found: !!sys,
+    venv_ready: venvReady(),
+    venv_dir: venvDir(),
+  };
+}
+
+async function statusAsync(force = false) {
+  const sys = await findSystemPythonAsync(force);
   return {
     system_python: sys ? sys.version : '',
     system_found: !!sys,
@@ -148,9 +259,13 @@ module.exports = {
   venvPython,
   venvReady,
   findSystemPython,
+  findSystemPythonAsync,
   ensureVenv,
   installPackages,
   uninstallPackages,
   listInstalledSync,
+  listInstalled,
+  invalidateCache,
   status,
+  statusAsync,
 };

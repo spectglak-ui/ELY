@@ -103,9 +103,12 @@ function moduleCardHTML(item, target) {
     + '<div class="mod-actions">' + moduleActionHTML(item, target) + '</div></article>';
 }
 
-function renderModulesView() {
+function renderModulesView(force = false) {
   const data = S.modData;
   if (!data) return;
+  const sig = JSON.stringify([S.modTab, data]);
+  if (!force && sig === S.modSig) return;
+  S.modSig = sig;
   const t = data.target || {};
   const py = data.python || {};
   const targetChips = t.name
@@ -137,13 +140,22 @@ function renderModulesView() {
     : '<div class="empty-state"><p>Aucun module dans cette catégorie.</p></div>');
 }
 
-async function refreshModules() {
-  syncTargetSelect();
-  const data = await act('modulesView', { model: S.modTarget }, { quiet: true });
-  if (data) {
-    S.modData = data;
-    renderModulesView();
-  }
+let modRefreshPromise = null;
+let modRefreshPendingForce = false;
+async function refreshModules(force = false) {
+  if (force) modRefreshPendingForce = true;
+  if (modRefreshPromise) return modRefreshPromise;
+  modRefreshPromise = (async () => {
+    syncTargetSelect();
+    const doForce = modRefreshPendingForce;
+    modRefreshPendingForce = false;
+    const data = await act('modulesView', { model: S.modTarget, refresh: doForce }, { quiet: true });
+    if (data) {
+      S.modData = data;
+      renderModulesView(false);
+    }
+  })().finally(() => { modRefreshPromise = null; });
+  return modRefreshPromise;
 }
 
 async function installModule(id) {

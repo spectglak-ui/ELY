@@ -147,4 +147,11 @@ describe('Modules d\u2019amélioration (Capacités & LoRA)', () => {
     assert.equal(entry.family, 'Qwen');
     assert.equal(entry.library, 'PEFT');
   });
+
+  test('viewAsync retourne rapidement sans bloquer', async () => {
+    const hw = { ram_gb: 16, unified: false, gpus: [] };
+    const v = await modules.viewAsync({ targetModel: { name: 'qwen3.5:4b' }, hardware: hw });
+    assert.ok(Array.isArray(v.capabilities));
+    assert.ok(Array.isArray(v.loras));
+  });
 });

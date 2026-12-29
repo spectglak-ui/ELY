@@ -1,6 +1,6 @@
 'use strict';
 // Processus principal d'Electron : la fenêtre d'ELY, Bunny sur le bureau et le pont avec le moteur.
-const { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, clipboard, desktopCapturer, dialog, screen, session, shell, ipcMain } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -84,6 +84,23 @@ const host = {
     if (result.canceled || !result.filePath) return null;
     fs.writeFileSync(result.filePath, text, 'utf8');
     return result.filePath;
+  },
+  async captureScreen(targetPath) {
+    try {
+      const display = screen.getPrimaryDisplay();
+      const scale = display.scaleFactor || 1;
+      const w = Math.min(1920, Math.round(display.size.width * scale));
+      const h = Math.min(1080, Math.round(display.size.height * scale));
+      const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: w, height: h } });
+      if (!sources.length) return null;
+      const png = sources[0].thumbnail.toPNG();
+      if (!png || !png.length) return null;
+      fs.writeFileSync(targetPath, png);
+      const size = sources[0].thumbnail.getSize();
+      return { path: targetPath, base64: png.toString('base64'), width: size.width, height: size.height };
+    } catch {
+      return null;
+    }
   },
   quit: () => app.quit(),
 };
@@ -199,6 +216,7 @@ if (relaunch) {
     session.defaultSession.setSpellCheckerLanguages([]);
     session.defaultSession.setSpellCheckerDictionaryDownloadURL('http://127.0.0.1:9/');
     core = new App({ host });
+    core.startScheduler();
     bunny = new CompanionWindow({ core, page: COMPANION_PAGE, preload: PRELOAD, icon: ICON, openMain, quit: () => app.quit() });
     registerIpc();
     buildMenu();

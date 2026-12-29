@@ -3,7 +3,7 @@
 
 const els = {
   chat: $('#chat'), msgs: $('#msgs'), input: $('#input'), form: $('#form'), buddy: $('#buddy'), bubble: $('#bubble'),
-  dot: $('#dot'), status: $('#status'), name: $('#name'), mute: $('#muteBtn'), mic: $('#micBtn'), send: $('#sendBtn'),
+  dot: $('#dot'), status: $('#status'), name: $('#name'), mute: $('#muteBtn'), mic: $('#micBtn'), screen: $('#screenBtn'), send: $('#sendBtn'),
 };
 
 const SLEEP_AFTER = 150000;
@@ -107,6 +107,10 @@ function applyLook(look) {
   els.mic.innerHTML = ic('mic', 15);
   els.mic.title = 'Parler à ' + look.name;
   els.mic.setAttribute('aria-label', els.mic.title);
+  if (els.screen) {
+    els.screen.innerHTML = ic('eye', 15);
+    els.screen.title = 'Regarder mon écran';
+  }
   refresh();
   reportSoon();
 }
@@ -618,6 +622,26 @@ function bind() {
   $('#openBtn').addEventListener('click', () => { setOpen(false); api('openMain', {}).catch(() => {}); });
   els.mute.addEventListener('click', () => api('mute', { muted: B.look.voice_enabled }).catch(() => {}));
   els.mic.addEventListener('click', toggleMic);
+  if (els.screen) {
+    els.screen.addEventListener('click', async () => {
+      if (B.busy) return;
+      const text = els.input.value.trim() || 'Regarde mon écran et dis-moi ce que tu vois.';
+      els.input.value = '';
+      grow();
+      wake();
+      B.myTurn = true;
+      resetSpeech();
+      B.busy = true;
+      refresh();
+      try {
+        await api('send', { text, captureScreen: true });
+      } catch (err) {
+        B.busy = false;
+        fail(err.message);
+        refresh();
+      }
+    });
+  }
   els.msgs.addEventListener('scroll', reportSoon);
   els.msgs.addEventListener('click', async (e) => {
     const button = e.target.closest('[data-act]');
@@ -669,6 +693,13 @@ function bind() {
   // Les événements reçus avant la transcription y figurent déjà : on ne les traite pas deux fois.
   let chatReady = false;
   window.ely.on('chat', (ev) => { if (chatReady) onChat(ev); });
+  window.ely.on('schedule', ({ task }) => {
+    if (!task) return;
+    const msg = task.title + ' : ' + task.payload;
+    hint(msg, { ms: 9000 });
+    flash('happy', 2200);
+    if (B.look && B.look.voice_enabled && task.action === 'reminder') Voice.say(msg);
+  });
   window.ely.on('companion', applyLook);
   window.ely.on('companion-layout', applyLayout);
   window.ely.on('companion-cursor', lookAt);

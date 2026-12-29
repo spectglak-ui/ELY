@@ -100,10 +100,17 @@ describe('Web : adresses', () => {
   });
 
   test('les réseaux de la machine sont refusés, même publics', () => {
-    const local = web.localNetworks({ eth0: [{ cidr: '2a01:e0a:1:2::10/128' }, { cidr: '81.10.20.30/24' }] });
+    const local = web.localNetworks({
+      eth0: [{ cidr: '2a01:e0a:1:2::10/128' }, { cidr: '81.10.20.30/24' }],
+      lo: [{ cidr: '::1/128', internal: true }, { cidr: '127.0.0.1/8', internal: true }],
+    });
     assert.equal(web.publicAddress('2a01:e0a:1:2::1', local), false); // la box, même préfixe
     assert.equal(web.publicAddress('81.10.20.1', local), false);
     assert.equal(web.publicAddress('2a01:e0a:1:3::1', local), true);
+    // Vérifie que ::1/64 en interface ne bloque jamais les IPv4 publiques (bug BlockList mixte IPv4/IPv6).
+    const withLoop6 = web.localNetworks({ lo: [{ cidr: '::1/64', internal: false }], wifi: [{ cidr: '10.0.10.207/24', internal: false }] });
+    assert.equal(web.publicAddress('104.20.23.154', withLoop6), true);
+    assert.equal(web.publicAddress('10.0.10.1', withLoop6), false);
   });
 
   test('parseUrl refuse les schémas, identifiants et noms locaux', () => {

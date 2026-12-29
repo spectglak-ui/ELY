@@ -178,20 +178,23 @@ async function changeFolders(action, args) {
 function renderWebSettings() {
   const s = settings();
   const on = !!s.web;
-  const searx = s.web_provider === 'searxng';
+  const provider = s.web_provider || 'ollama';
+  const searx = provider === 'searxng';
+  const ddg = provider === 'duckduckgo';
   $('#swWeb').setAttribute('aria-checked', String(on));
   $('#webOptions').hidden = !on;
-  $$('[data-act="web-provider"]').forEach((b) => b.classList.toggle('active', b.dataset.provider === (searx ? 'searxng' : 'ollama')));
-  $('#webOllama').hidden = searx;
+  $$('[data-act="web-provider"]').forEach((b) => b.classList.toggle('active', b.dataset.provider === provider));
+  $('#webOllama').hidden = searx || ddg;
   $('#webSearx').hidden = !searx;
   const url = $('#setWebUrl');
   if (document.activeElement !== url) url.value = s.web_url || '';
   $('#setWebKey').placeholder = s.web_key_set ? 'Clé enregistrée — écris-en une autre pour la remplacer' : 'Aucune clé';
   $('#webKeyClear').hidden = !s.web_key_set;
-  setHTML('#webHint', searx ? 'Ton instance SearXNG.' : 'Les recherches partent vers ollama.com.');
-  const ready = searx ? !!s.web_url : !!s.web_key_set;
+  setHTML('#webHint', ddg ? 'Recherche gratuite sans clé API via DuckDuckGo.'
+    : searx ? 'Ton instance SearXNG.' : 'Les recherches partent vers ollama.com.');
+  const ready = ddg ? true : searx ? !!s.web_url : !!s.web_key_set;
   setHTML('#webStatus', ready ? 'Bunny peut chercher et lire des pages.'
-    : 'Bunny peut lire une page dont tu donnes l’adresse. Pour chercher, ' + (searx ? 'indique l’adresse de ton SearXNG.' : 'ajoute ta clé.'));
+    : 'Bunny peut lire une page dont tu donnes l’adresse. Pour chercher, ' + (searx ? 'indique l’adresse de ton SearXNG.' : 'ajoute ta clé ou choisis DuckDuckGo.'));
   setHTML('#privacyHint', on ? 'Modèle local · accès web activé' : '100 % local · aucune donnée ne quitte ta machine');
 }
 async function setWeb(on) {
@@ -245,6 +248,58 @@ async function addExtensionExamples() {
   if (res === undefined) return;
   await refreshExtensions();
   toast(res.added ? 'ok' : 'info', res.added ? 'Exemples ajoutés.' : 'Les exemples sont déjà là.');
+}
+
+/* ---------- Agenda & Tâches planifiées ---------- */
+const DAY_NAMES = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
+const ACTION_LABELS = { reminder: 'Rappel', agent: 'Agent Bunny', media: 'Musique / Spotify' };
+
+function renderAgenda(list) {
+  const box = $('#agendaList');
+  if (!box) return;
+  const items = Array.isArray(list) ? list : (S.server && S.server.schedules) || [];
+  if (!items.length) {
+    setHTML(box, '<span class="empty">Aucune tâche planifiée.</span>');
+    return;
+  }
+  setHTML(box, items.map((t) => {
+    const when = t.cadence === 'startup' ? 'Au démarrage'
+      : t.cadence === 'once' ? (t.date + ' à ' + t.time)
+        : t.cadence === 'weekly' ? ((t.days || []).map((d) => DAY_NAMES[d]).join(', ') + ' à ' + t.time)
+          : ('Tous les jours à ' + t.time);
+    return '<div class="agenda-item">'
+      + '<div><b>' + esc(t.title) + ' <span class="chip">' + esc(when) + '</span> <span class="chip lib">' + esc(ACTION_LABELS[t.action] || t.action) + '</span></b>'
+      + '<span>' + esc(t.payload) + '</span></div>'
+      + '<div class="btn-pair">'
+      + '<button class="switch" data-act="sch-toggle" data-id="' + esc(t.id) + '" data-on="' + (t.enabled ? '0' : '1') + '" role="switch" aria-checked="' + (!!t.enabled) + '" aria-label="Activer/désactiver"></button>'
+      + '<button class="btn icon sm ghost-red" data-act="sch-del" data-id="' + esc(t.id) + '" aria-label="Supprimer">' + ic('trash', 13) + '</button>'
+      + '</div></div>';
+  }).join(''));
+}
+
+function syncAgendaForm() {
+  const cad = $('#schCadence') ? $('#schCadence').value : 'daily';
+  if ($('#schTime')) $('#schTime').hidden = cad === 'startup';
+  if ($('#schDate')) $('#schDate').hidden = cad !== 'once';
+  if ($('#schDays')) $('#schDays').hidden = cad !== 'weekly';
+}
+
+async function addSchedule() {
+  const title = $('#schTitle').value.trim();
+  const cadence = $('#schCadence').value;
+  const time = $('#schTime').value || '09:00';
+  const date = $('#schDate').value || new Date().toISOString().slice(0, 10);
+  const action = $('#schAction').value;
+  const payload = $('#schPayload').value.trim() || title;
+  const days = [...document.querySelectorAll('#schDays input:checked')].map((el) => Number(el.value));
+  const res = await act('scheduleCreate', { title, cadence, time, date, days, action, payload });
+  if (!res) return;
+  $('#schTitle').value = '';
+  $('#schPayload').value = '';
+  sfx('done');
+  toast('ok', 'Tâche planifiée ajoutée.');
+  await refreshState();
+  renderAgenda();
 }
 
 /* ---------- Politique d'autorisation ---------- */

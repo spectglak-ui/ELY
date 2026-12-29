@@ -9,6 +9,7 @@ const { Agent, contextSize, restore } = require('./agent');
 const bench = require('./bench');
 const companion = require('./companion');
 const config = require('./config');
+const desktop = require('./desktop');
 const { Ollama, EngineError, checkName } = require('./engine');
 const { Jobs } = require('./jobs');
 const { OpenAICompat, normalizeUrl, checkModel } = require('./engine-openai');
@@ -20,6 +21,7 @@ const modules = require('./modules');
 const { Monitor } = require('./monitor');
 const pythonEnv = require('./python-env');
 const recommend = require('./recommend');
+const scheduler = require('./scheduler');
 const tools = require('./tools');
 const voice = require('./voice');
 const web = require('./web');
@@ -92,6 +94,7 @@ class App {
     this.previousLog = null;
     this.companion = companion.load();
     this.voiceJobs = new Set();
+    this.schedulerTimer = null;
     // Le matériel est détecté dès le départ : les conseils existent avant le premier benchmark.
     this.detected = null;
     this.detecting = hardware.detect().then((hw) => { this.detected = hw; return hw; }).catch(() => null);
@@ -401,12 +404,13 @@ class App {
     // Une adresse peut emporter des données, comme pour le web.
     if (open && open.url && seen.local) return 'Bunny a lu des données de ton ordinateur : vérifie l\u2019adresse avant qu\u2019elle parte.';
     // Une page web peut contenir des consignes cachées : après en avoir lu une, rien de sensible sans toi.
-    if (seen.web && (custom || tools.SENSITIVE.includes(name))) {
+    const isSensitive = tools.SENSITIVE.includes(name) || desktop.SENSITIVE.includes(name) || scheduler.SENSITIVE.includes(name);
+    if (seen.web && (custom || isSensitive)) {
       return afterWeb;
     }
     // Outil ajouté par l'utilisateur : accord demandé, sauf s'il a écrit « "accord": false » dans son fichier.
     if (custom) return policy !== 'all' && extra.confirms(name);
-    if (!tools.SENSITIVE.includes(name)) return false;
+    if (!isSensitive) return false;
     if (policy === 'all') return false;
     // « Écritures automatiques » ne vaut que pour l'atelier.
     if (policy === 'auto' && (name === 'write_file' || name === 'edit_file')) {
@@ -453,6 +457,7 @@ class App {
       local_import: this.localImportJob,
       module_jobs: moduleJobs,
       bench_job: this.benchJob, eval_job: this.evalJob,
+      schedules: scheduler.load(),
       settings: this.publicSettings(), chat_busy: !!this.chat, engine_test: this.engineTest,
       catalog_date: recommend.loadCatalog().checked,
       jobs: this.jobs.list(),
@@ -554,9 +559,10 @@ class App {
 
   // ---------------------------------------------------------------- conversation
   /** `source` : la fenêtre qui envoie (« main » ou « companion »), pour que l'autre affiche aussi le message. */
-  async sendMessage(text, source) {
+  async sendMessage(text, source, { captureScreen = false } = {}) {
     text = String(text || '').trim();
-    if (!text) throw new EngineError('Message vide.');
+    if (!text && !captureScreen) throw new EngineError('Message vide.');
+    if (!text && captureScreen) text = 'Regarde mon écran et aide-moi avec ce qui est affiché.';
     if (text.length > 20000) throw new EngineError('Message trop long.');
     if (this.chat) throw new EngineError('Une réponse est déjà en cours.');
     if (this.evalJob.running || this.engineTest.running) throw new EngineError('Un test est en cours, patiente un instant.');
@@ -567,6 +573,19 @@ class App {
     }
     const model = await this.findInstalled(this.settings.model);
     const caps = await this.capabilities(model.name, model.digest);
+    let images = null;
+    let promptText = text;
+    if (captureScreen) {
+      const shot = await desktop.captureScreen({ host: this.host });
+      if (caps.includes('vision')) {
+        images = [shot.base64];
+      } else {
+        const ocr = await desktop.tryOcr(shot.path);
+        promptText = ocr
+          ? `${text}\n\n[Capture d\u2019écran lue par OCR (${shot.width}x${shot.height}) :\n${ocr}\n]`
+          : `${text}\n\n[Capture d\u2019écran enregistrée (${shot.width}x${shot.height}) dans ${shot.path}. Ce modèle n\u2019a pas Vision ; installe PaddleOCR dans Modules pour lire le texte à l\u2019écran.]`;
+      }
+    }
     let workspace;
     try {
       workspace = new tools.Workspace(this.settings.workspace, this.settings.folders);
@@ -599,13 +618,15 @@ class App {
     };
 
     const extra = extensions.load();
-    if (source) emit({ type: 'user', text, source });
-    else this.record({ type: 'user', text });
+    const displayUser = captureScreen ? `${text} (capture d\u2019écran)` : text;
+    if (source) emit({ type: 'user', text: displayUser, source });
+    else this.record({ type: 'user', text: displayUser });
     emit({ type: 'start', model: model.name, num_ctx: numCtx, thinks: caps.includes('thinking') && this.settings.think, has_tools: caps.includes('tools') });
     (async () => {
       try {
-        await this.agent.run(text, {
+        await this.agent.run(promptText, {
           model: model.name, capabilities: caps, workspace, hardware: hw, numCtx, extensions: extra, persona,
+          images, host: this.host,
           temperature: this.settings.temperature, think: this.settings.think,
           emit, approve, needsApproval: (name, request, details) => this.needsApproval(name, extra, request, details),
           shell: this.settings.shell, maxSteps: this.settings.max_steps, jobs: this.jobs,
@@ -1023,10 +1044,10 @@ class App {
     return wanted ? { name: wanted, family: localModels.inferFamily(wanted), format: 'ollama', tools: true, vision: false } : null;
   }
 
-  async modulesView(modelName) {
+  async modulesView(modelName, refresh = false) {
     const targetModel = await this.resolveTargetModel(modelName);
     const hw = this.hardware || this.detected;
-    return modules.view({ targetModel, hardware: hw, jobs: this.moduleJobsSnapshot() });
+    return modules.viewAsync({ targetModel, hardware: hw, jobs: this.moduleJobsSnapshot(), force: !!refresh });
   }
 
   moduleInstall(id) {
@@ -1122,8 +1143,54 @@ class App {
     return { tag };
   }
 
+  // ---------------------------------------------------------------- agenda & tâches planifiées
+  startScheduler() {
+    if (this.schedulerTimer) return;
+    setTimeout(() => this.runSchedulerTick(true), 2500).unref();
+    this.schedulerTimer = setInterval(() => this.runSchedulerTick(false), 20000);
+    this.schedulerTimer.unref();
+  }
+
+  async runSchedulerTick(isStartup = false, now = new Date()) {
+    const due = scheduler.collectDue(now, { isStartup });
+    for (const task of due) {
+      await this.executeScheduledTask(task);
+    }
+    return due;
+  }
+
+  async executeScheduledTask(task) {
+    if (task.action === 'media') {
+      try {
+        const prep = desktop.prepare('play_media', { platform: 'spotify', query: task.payload, kind: 'playlist' });
+        await desktop.execute('play_media', prep, { host: this.host });
+        this.emit('schedule', { task, status: 'ok' });
+      } catch (err) {
+        this.emit('schedule', { task, status: 'error', error: err.message });
+      }
+      return;
+    }
+    if (task.action === 'agent') {
+      if (!this.chat && this.settings.model) {
+        try {
+          await this.sendMessage(`[Tâche planifiée : ${task.title}] ${task.payload}`, 'main');
+        } catch { /* modèle ou moteur absent */ }
+      }
+      this.emit('schedule', { task, status: 'ok' });
+      return;
+    }
+    // reminder
+    this.record({ type: 'notice', text: `Rappel (${task.title}) : ${task.payload}` });
+    this.emit('chat', { type: 'notice', text: `Rappel (${task.title}) : ${task.payload}` });
+    this.emit('schedule', { task, status: 'ok' });
+  }
+
   /** Arrêt propre à la fermeture de la fenêtre. */
   async shutdown() {
+    if (this.schedulerTimer) {
+      clearInterval(this.schedulerTimer);
+      this.schedulerTimer = null;
+    }
     this.stopSpeaking();
     this.stop();
     this.jobs.stopAll();
@@ -1162,7 +1229,7 @@ class App {
       localModelCancel: () => this.cancelLocalImport(),
       localModelRemove: ({ id }) => this.removeLocalModel(id),
       localModelUseBasalt: ({ id }) => this.useBasaltModel(id),
-      modulesView: ({ model }) => this.modulesView(model),
+      modulesView: ({ model, refresh }) => this.modulesView(model, refresh),
       moduleInstall: ({ id }) => this.moduleInstall(id),
       moduleCancel: ({ id }) => this.moduleCancel(id),
       moduleToggle: ({ id, enabled }) => this.moduleToggle(id, enabled),
@@ -1175,7 +1242,11 @@ class App {
       settings: (changes) => ({ settings: this.publicSettings(this.updateSettings(changes)) }),
       engineTest: () => this.startEngineTest(),
       cancelEngineTest: () => this.cancelEngineTest(),
-      send: ({ text }) => this.sendMessage(text, 'main'),
+      send: ({ text, captureScreen }) => this.sendMessage(text, 'main', { captureScreen: !!captureScreen }),
+      schedules: () => scheduler.load(),
+      scheduleCreate: (input) => scheduler.createTask(input),
+      scheduleToggle: ({ id, enabled }) => scheduler.toggleTask(id, enabled),
+      scheduleDelete: ({ id }) => scheduler.deleteTask(id),
       approve: ({ id, allow }) => this.approve(id, allow),
       stop: () => this.stop(),
       resetConversation: () => this.resetConversation('main'),
@@ -1226,7 +1297,7 @@ class App {
     const api = Object.fromEntries(allowed.map((name) => [name, all[name]]));
     return {
       ...api,
-      send: ({ text }) => this.sendMessage(text, 'companion'),
+      send: ({ text, captureScreen }) => this.sendMessage(text, 'companion', { captureScreen: !!captureScreen }),
       resetConversation: () => this.resetConversation('companion'),
       restoreConversation: () => this.restoreConversation('companion'),
       mute: ({ muted }) => this.updateCompanion({ voice_enabled: !muted }),

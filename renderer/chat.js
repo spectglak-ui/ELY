@@ -164,12 +164,35 @@ function msgNode(m) {
   }
   return w.firstElementChild;
 }
+function heroHTML() {
+  const hour = new Date().getHours();
+  const greet = hour < 12 ? 'Bonjour' : hour < 18 ? 'Bon après-midi' : 'Bonsoir';
+  return '<div class="agent-hero" id="agentHero">'
+    + '<div class="hero-orb">' + bunnyMini(44, '#ffffff', '#090d16') + '</div>'
+    + '<div class="hero-kicker">' + greet + ' · Atelier local</div>'
+    + '<h2 class="hero-title">Comment puis-je t\u2019aider aujourd\u2019hui ?</h2>'
+    + '<p class="hero-sub">Bunny agit sur ta machine avec ton accord : fichiers, écran, musique, web et rappels planifiés.</p>'
+    + '<div class="hero-bento">'
+    + '<button class="bento-card" data-act="send-screen"><span class="bento-ic">' + ic('eye', 18) + '</span><b>Regarder mon écran</b><span>Analyse ce qui est affiché via Vision ou OCR</span></button>'
+    + '<button class="bento-card" data-act="chip" data-cmd="Lance une playlist chill sur Spotify"><span class="bento-ic">' + ic('play', 18) + '</span><b>Musique &amp; Spotify</b><span>Ouvre une playlist ou pilote ta lecture</span></button>'
+    + '<button class="bento-card" data-act="chip" data-cmd="Liste les fichiers de l\u2019atelier et propose un plan"><span class="bento-ic">' + ic('sparkles', 18) + '</span><b>Explorer l\u2019atelier</b><span>Analyse tes documents et planifie tes tâches</span></button>'
+    + '</div></div>';
+}
+
 function renderChat() {
-  thread().innerHTML = '';
-  S.thread.forEach((m) => thread().appendChild(msgNode(m)));
+  const box = thread();
+  box.innerHTML = '';
+  const onlyWelcome = S.thread.length === 1 && S.thread[0].local;
+  if (onlyWelcome) {
+    box.insertAdjacentHTML('beforeend', heroHTML());
+  } else {
+    S.thread.forEach((m) => box.appendChild(msgNode(m)));
+  }
   autoScroll(true);
 }
 function addMessage(m) {
+  const hero = $('#agentHero');
+  if (hero && !m.local) hero.remove();
   S.thread.push(m);
   const node = msgNode(m);
   thread().appendChild(node);
@@ -499,8 +522,8 @@ function chatBlocker() {
   if ((srv.eval_job && srv.eval_job.running) || (srv.engine_test && srv.engine_test.running)) return 'Un test est en cours, patiente un instant.';
   return '';
 }
-async function sendText(raw) {
-  const text = String(raw || '').trim();
+async function sendText(raw, { captureScreen = false } = {}) {
+  const text = String(raw || '').trim() || (captureScreen ? 'Regarde mon écran et aide-moi.' : '');
   if (!text || S.streaming) return;
   const blocked = chatBlocker();
   if (blocked) {
@@ -509,7 +532,7 @@ async function sendText(raw) {
   }
   const input = $('#input');
   remoteTurn = false;
-  const userMsg = { id: uid(), role: 'user', ts: Date.now(), text };
+  const userMsg = { id: uid(), role: 'user', ts: Date.now(), text: captureScreen ? text + ' (capture d’écran)' : text };
   // Une conversation qui ne contient que l'accueil local repart d'une page propre.
   addMessage(userMsg);
   input.value = '';
@@ -518,7 +541,7 @@ async function sendText(raw) {
   setStreaming(true);
   syncPendingUI();
   try {
-    await api('send', { text });
+    await api('send', { text, captureScreen });
   } catch (err) {
     setStreaming(false);
     const i = S.thread.indexOf(userMsg);

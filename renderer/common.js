@@ -183,6 +183,13 @@ const TOOLS = {
   regrouper_themes: ['Regroupement thématique', 'layers'],
   generer_image: ['Générer une image', 'sparkles'],
   analyser_audio: ['Analyser un fichier audio', 'volume'],
+  capture_screen: ['Capture d’écran', 'eye'],
+  mouse_control: ['Piloter la souris', 'zap'],
+  keyboard_type: ['Saisie clavier', 'terminal'],
+  play_media: ['Lancer une musique / média', 'play'],
+  schedule_create: ['Créer un rappel / tâche', 'activity'],
+  schedule_list: ['Lire l’agenda', 'activity'],
+  schedule_delete: ['Supprimer un rappel', 'trash'],
 };
 const toolMeta = (name) => TOOLS[name] || [name || 'Outil', 'terminal'];
 
@@ -230,7 +237,7 @@ const S = {
   thread: [], streaming: false, liveTps: 0, tokenTimes: [],
   numCtx: 8192, ctxUsed: 0, curModel: '',
   mFilter: 'all', mSort: 'score', mSearch: '',
-  modTab: 'capability', modTarget: '', modData: null,
+  modTab: 'capability', modTarget: '', modData: null, modSig: '',
   pullTrack: {}, pullNotified: {}, pullWatch: {}, evalWatch: '', benchWatch: false, localImportWatch: false,
   drawerTag: null, drawerSig: '', modelsSig: '', settingsSig: '', modelChoiceSig: '',
   firstRun: false, stick: true, wsCount: 0, wsTruncated: false, streamStart: 0, engineBusy: '', uptime: null, loadedModel: '', hasGpu: false,

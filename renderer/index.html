@@ -97,22 +97,25 @@
     <div class="composer-zone reveal" style="--d:.14s">
       <div class="composer-inner">
         <div class="suggs" id="suggs">
-          <span class="lbl">Pour essayer :</span>
+          <span class="lbl">Suggestions :</span>
           <button class="sugg" data-act="chip" data-cmd="Liste les fichiers de l’atelier"><span class="ic" data-ic="folder"></span>Lister les fichiers</button>
           <button class="sugg" data-act="chip" data-cmd="Crée plan.md avec un plan de projet"><span class="ic" data-ic="file"></span>Crée plan.md</button>
           <button class="sugg" data-act="chip" data-cmd="Cherche le mot « plan » dans les fichiers de l’atelier"><span class="ic" data-ic="search"></span>Chercher un mot</button>
           <button class="sugg" data-act="chip" data-cmd="Que sais-tu faire ?"><span class="ic" data-ic="sparkles"></span>Que sais-tu faire ?</button>
         </div>
         <div class="jobs" id="jobsBar" aria-label="Commandes en arrière-plan" hidden></div>
-        <div class="status-strip">
-          <span class="sdot"></span>
-          <span class="eq"><span></span><span></span><span></span></span>
-          <span id="statusText">Prêt</span>
-          <span class="ctx-meter"><span id="ctxText">0 / 8 192</span><span class="ctx-bar"><span class="ctx-fill" id="ctxFill"></span></span></span>
-        </div>
-        <div class="composer" id="composerBox">
-          <textarea id="input" rows="1" maxlength="8000" placeholder="Demande quelque chose à Bunny…" aria-label="Message à Bunny"></textarea>
-          <button class="send-btn empty" id="sendBtn" data-act="send" aria-label="Envoyer (Entrée)" title="Envoyer (Entrée)"></button>
+        <div class="composer-shell">
+          <div class="status-strip">
+            <span class="sdot"></span>
+            <span class="eq"><span></span><span></span><span></span></span>
+            <span id="statusText">Prêt</span>
+            <span class="ctx-meter"><span id="ctxText">0 / 8 192</span><span class="ctx-bar"><span class="ctx-fill" id="ctxFill"></span></span></span>
+          </div>
+          <div class="composer" id="composerBox">
+            <textarea id="input" rows="1" maxlength="8000" placeholder="Demande quelque chose à Bunny…" aria-label="Message à Bunny"></textarea>
+            <button class="btn icon sm composer-pill-btn" id="screenBtn" data-act="send-screen" title="Envoyer avec une capture de mon écran" aria-label="Regarder mon écran"><span class="ic" data-ic="eye"></span></button>
+            <button class="send-btn empty" id="sendBtn" data-act="send" aria-label="Envoyer (Entrée)" title="Envoyer (Entrée)"></button>
+          </div>
         </div>
         <div class="hint-row"><span>Entrée ⏎ envoyer · Maj+Entrée nouvelle ligne</span><span id="privacyHint">100 % local · aucune donnée ne quitte ta machine</span></div>
       </div>
@@ -385,12 +388,49 @@
             <button class="switch" id="swWeb" data-act="set-web" role="switch" aria-checked="false" aria-label="Accès web"></button></div>
           <div id="webOptions" hidden>
             <div class="set-row"><div class="sl"><b>Service de recherche</b><span id="webHint"></span></div>
-              <div class="seg" role="group" aria-label="Service de recherche"><button data-act="web-provider" data-provider="ollama" class="active">Ollama</button><button data-act="web-provider" data-provider="searxng">SearXNG</button></div></div>
+              <div class="seg" role="group" aria-label="Service de recherche"><button data-act="web-provider" data-provider="duckduckgo">DuckDuckGo</button><button data-act="web-provider" data-provider="ollama" class="active">Ollama</button><button data-act="web-provider" data-provider="searxng">SearXNG</button></div></div>
             <div class="set-row col" id="webOllama"><div class="sl"><b>Clé API Ollama</b><span>Compte gratuit, clé à créer sur ollama.com/settings/keys. Elle reste sur cet ordinateur.</span></div>
               <div class="path-row"><input class="txt-input" id="setWebKey" type="password" spellcheck="false" autocomplete="off" aria-label="Clé API Ollama"><button class="btn sm" data-act="web-key-clear" id="webKeyClear" hidden><span class="ic" data-ic="trash"></span>Effacer</button></div></div>
             <div class="set-row col" id="webSearx" hidden><div class="sl"><b>Adresse de ton SearXNG</b><span>Son fichier settings.yml doit autoriser le format « json » (search.formats).</span></div>
               <input class="txt-input" id="setWebUrl" placeholder="http://127.0.0.1:8888" spellcheck="false" autocomplete="off" aria-label="Adresse de ton SearXNG"></div>
             <div class="set-row"><div class="sl"><span id="webStatus"></span></div></div>
+          </div>
+        </div>
+
+        <div class="set-card" id="agendaCard">
+          <h3><span class="ic" data-ic="activity"></span>Agenda, rappels &amp; tâches planifiées</h3>
+          <p class="set-desc">Planifie un rappel, une consigne pour Bunny ou une playlist Spotify (au démarrage, à une heure précise ou récurrent). Bunny peut aussi les créer depuis le chat.</p>
+          <div class="set-row col"><div class="agenda-list" id="agendaList"></div></div>
+          <div class="set-row col">
+            <div class="agenda-form">
+              <input class="txt-input" id="schTitle" placeholder="Titre (ex. Musique du matin)" maxlength="80">
+              <div class="agenda-row">
+                <span class="selectwrap"><select id="schCadence" aria-label="Fréquence">
+                  <option value="daily">Tous les jours</option>
+                  <option value="startup">Au démarrage</option>
+                  <option value="once">Une fois</option>
+                  <option value="weekly">Jours précis</option>
+                </select><span class="ic" data-ic="chevd"></span></span>
+                <input class="txt-input short" id="schTime" type="time" value="09:00" aria-label="Heure">
+                <input class="txt-input short" id="schDate" type="date" hidden aria-label="Date">
+                <span class="selectwrap"><select id="schAction" aria-label="Action">
+                  <option value="reminder">Rappel (message + voix)</option>
+                  <option value="agent">Demander à Bunny</option>
+                  <option value="media">Lancer Spotify / musique</option>
+                </select><span class="ic" data-ic="chevd"></span></span>
+              </div>
+              <div class="agenda-days" id="schDays" hidden>
+                <label><input type="checkbox" value="1" checked>Lun</label>
+                <label><input type="checkbox" value="2" checked>Mar</label>
+                <label><input type="checkbox" value="3" checked>Mer</label>
+                <label><input type="checkbox" value="4" checked>Jeu</label>
+                <label><input type="checkbox" value="5" checked>Ven</label>
+                <label><input type="checkbox" value="6">Sam</label>
+                <label><input type="checkbox" value="0">Dim</label>
+              </div>
+              <input class="txt-input" id="schPayload" placeholder="Message du rappel, consigne pour Bunny ou nom de ta playlist Spotify…" maxlength="500">
+              <div class="presets"><button class="btn sm acc" data-act="sch-add"><span class="ic" data-ic="plus"></span>Planifier</button></div>
+            </div>
           </div>
         </div>
 

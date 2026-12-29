@@ -92,6 +92,7 @@ function announce(prev, st) {
     if (pj && !pj.done && j.done) {
       if (j.error) toast('err', esc(j.error));
       else { toast('ok', 'Module installé et prêt.'); sfx('done'); }
+      if (S.page === 'modules') refreshModules(true);
     }
   }
 }
@@ -159,7 +160,11 @@ function renderAll() {
     renderBench();
     renderModels(false);
   }
-  if (S.page === 'modules') refreshModules();
+  if (S.page === 'modules') {
+    const modJobsRunning = Object.values(S.server.module_jobs || {}).some((j) => !j.done);
+    if (modJobsRunning || !S.modData) refreshModules();
+  }
+  if (S.page === 'settings') renderAgenda(S.server.schedules);
   updateStatus();
   updateWdHint();
   renderJobs(S.server.jobs);
@@ -189,6 +194,8 @@ function go(page) {
     paintRange($('#setTemp'));
     refreshExtensions();
     refreshCompanion();
+    renderAgenda();
+    syncAgendaForm();
   }
   saveUi();
   refreshState();
@@ -228,6 +235,10 @@ document.addEventListener('click', (e) => {
     case 'set-anim': saveSettings({ animations: !settings().animations }).then(() => sfx('toggle')); break;
     case 'new-conv': newConversation(); break;
     case 'send': if (S.streaming) stopChat(); else sendText($('#input').value); break;
+    case 'send-screen': if (!S.streaming) sendText($('#input').value, { captureScreen: true }); break;
+    case 'sch-add': addSchedule(); break;
+    case 'sch-toggle': act('scheduleToggle', { id, enabled: el.dataset.on === '1' }).then(() => refreshState().then(() => renderAgenda())); break;
+    case 'sch-del': act('scheduleDelete', { id }).then(() => refreshState().then(() => renderAgenda())); break;
     case 'chip': sendText(el.dataset.cmd); break;
     case 'jump': autoScroll(true); break;
     case 'copy-dir': copyText(settings().workspace); break;
@@ -285,8 +296,8 @@ document.addEventListener('click', (e) => {
     case 'use-basalt-local': useBasaltLocalModel(id); break;
     case 'del-local-model': removeLocalModelEntry(id); break;
     case 'open-model-modules': S.modTarget = tag; go('modules'); break;
-    case 'mod-tab': S.modTab = el.dataset.tab; saveUi(); renderModulesView(); sfx('toggle'); break;
-    case 'mod-refresh': refreshModules(); break;
+    case 'mod-tab': S.modTab = el.dataset.tab; saveUi(); renderModulesView(true); sfx('toggle'); break;
+    case 'mod-refresh': refreshModules(true); break;
     case 'mod-install': installModule(id); break;
     case 'mod-cancel': act('moduleCancel', { id }).then(refreshModules); break;
     case 'mod-toggle': toggleModule(id, el.dataset.on === '1'); break;
@@ -348,6 +359,7 @@ function bindControls() {
     S.modTarget = e.target.value;
     refreshModules();
   });
+  if ($('#schCadence')) $('#schCadence').addEventListener('change', syncAgendaForm);
   $('#modelSearch').addEventListener('input', (e) => { S.mSearch = e.target.value; renderModels(true); });
   $('#modelSort').addEventListener('change', (e) => { S.mSort = e.target.value; saveUi(); renderModels(true); });
   $('#setPolicy').addEventListener('change', (e) => onPolicyChange(e.target));

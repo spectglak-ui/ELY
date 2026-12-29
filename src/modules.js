@@ -543,11 +543,9 @@ function removeLocalLora(id) {
   return state;
 }
 
-/** Vue complète renvoyée à l'interface pour un modèle donné. */
-function view({ targetModel = null, hardware = null, jobs = {} } = {}) {
+/** Construit la vue complète à partir d'un état Python donné. */
+function buildView({ targetModel = null, hardware = null, jobs = {}, pyStatus, installedPkgs }) {
   const state = loadState();
-  const pyStatus = pythonEnv.status();
-  const installedPkgs = pythonEnv.listInstalledSync();
 
   const capabilities = [];
   const loras = [];
@@ -610,6 +608,26 @@ function view({ targetModel = null, hardware = null, jobs = {} } = {}) {
   };
 }
 
+/** Vue synchrone (utilisée par les tests). */
+function view({ targetModel = null, hardware = null, jobs = {} } = {}) {
+  return buildView({
+    targetModel,
+    hardware,
+    jobs,
+    pyStatus: pythonEnv.status(),
+    installedPkgs: pythonEnv.listInstalledSync(),
+  });
+}
+
+/** Vue asynchrone et non bloquante pour l'interface. */
+async function viewAsync({ targetModel = null, hardware = null, jobs = {}, force = false } = {}) {
+  const [pyStatus, installedPkgs] = await Promise.all([
+    pythonEnv.statusAsync(force),
+    pythonEnv.listInstalled(force),
+  ]);
+  return buildView({ targetModel, hardware, jobs, pyStatus, installedPkgs });
+}
+
 function setEnabled(id, enabled) {
   const mod = loadCatalog().find((m) => m.id === id && m.kind === 'capability');
   if (!mod) throw new Error('Module introuvable.');
@@ -635,4 +653,5 @@ module.exports = {
   syncExtensionTool,
   setEnabled,
   view,
+  viewAsync,
 };
