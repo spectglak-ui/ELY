@@ -145,6 +145,7 @@ function renderAll() {
   }
   updateStatus();
   updateWdHint();
+  renderJobs(S.server.jobs);
 }
 
 /* ================= NAVIGATION ================= */
@@ -191,10 +192,10 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (el.disabled) return;
-  const act = el.dataset.act;
+  const action = el.dataset.act; // « act » est la fonction qui appelle ELY
   const id = el.dataset.id;
   const tag = el.dataset.tag;
-  switch (act) {
+  switch (action) {
     case 'burger': openSb(); break;
     case 'close-sb': closeSb(); break;
     case 'sound': saveSettings({ sounds: !settings().sounds }).then(() => {
@@ -203,7 +204,7 @@ document.addEventListener('click', (e) => {
     case 'think':
     case 'set-think': {
       const on = !settings().think;
-      saveSettings({ think: on }).then(() => { sfx('toggle'); if (act === 'think') toast('info', on ? 'Réflexion approfondie activée.' : 'Réflexion approfondie désactivée.'); });
+      saveSettings({ think: on }).then(() => { sfx('toggle'); if (action === 'think') toast('info', on ? 'Réflexion approfondie activée.' : 'Réflexion approfondie désactivée.'); });
       break;
     }
     case 'set-anim': saveSettings({ animations: !settings().animations }).then(() => sfx('toggle')); break;
@@ -233,6 +234,9 @@ document.addEventListener('click', (e) => {
     case 'density': saveSettings({ density: el.dataset.density }).then(() => sfx('toggle')); break;
     case 'restart':
     case 'engine-action': engineAction(); break;
+    case 'set-web': setWeb(!settings().web); break;
+    case 'web-provider': setWebProvider(el.dataset.provider); break;
+    case 'web-key-clear': clearWebKey(); break;
     case 'engine-kind': setEngineKind(el.dataset.kind); break;
     case 'engine-preset': usePreset(el.dataset.url); break;
     case 'engine-key-clear': clearEngineKey(); break;
@@ -248,6 +252,10 @@ document.addEventListener('click', (e) => {
     case 'ext-examples': addExtensionExamples(); break;
     case 'ext-refresh': refreshExtensions(); break;
     case 'open-dir': act('workspaceOpen', {}); break;
+    case 'folder-add': changeFolders('folderAdd', {}); break;
+    case 'folder-remove': changeFolders('folderRemove', { path: el.dataset.path }); break;
+    case 'shell': saveSettings({ shell: el.dataset.shell }).then(() => sfx('toggle')); break;
+    case 'job-stop': act('jobStop', { id: +id }); break;
     default: break;
   }
 });
@@ -304,9 +312,15 @@ function bindControls() {
     tempTimer = setTimeout(() => saveSettings({ temperature: +e.target.value }), 300);
   });
   $('#setWorkdir').addEventListener('change', (e) => changeWorkdir(e.target));
+  $('#setSteps').addEventListener('change', (e) => saveSettings({ max_steps: +e.target.value }));
+  $('#folderList').addEventListener('change', (e) => {
+    if (e.target.matches('select[data-path]')) changeFolders('folderSet', { path: e.target.dataset.path, write: e.target.value === 'write' });
+  });
   $('#setEngUrl').addEventListener('change', (e) => changeEngineField(e.target, 'engine_url'));
   $('#setEngModel').addEventListener('change', (e) => changeEngineField(e.target, 'engine_model'));
   $('#setEngKey').addEventListener('change', (e) => saveEngineKey(e.target));
+  $('#setWebUrl').addEventListener('change', (e) => changeWebUrl(e.target));
+  $('#setWebKey').addEventListener('change', (e) => saveWebKey(e.target));
   let resizeTimer = null;
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);

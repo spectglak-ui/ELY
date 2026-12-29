@@ -34,7 +34,8 @@
       "preload.js",
       "src/**/*",
       "renderer/**/*",
-      "package.json"
+      "package.json",
+      "!**/node_modules/@napi-rs/**"
     ],
     "icon": "build/ely.png",
     "linux": {
@@ -108,5 +109,8 @@
       "title": "ELY ${version}"
     }
   },
-  "desktopName": "ely.desktop"
+  "desktopName": "ely.desktop",
+  "dependencies": {
+    "pdfjs-dist": "6.5.438"
+  }
 }

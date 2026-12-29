@@ -1,7 +1,7 @@
 # ELY — ton agent IA local
 
-ELY mesure ta machine, te conseille les modèles d'IA qui lui conviennent, les installe, puis te laisse discuter avec **Bunny**, un agent qui lit, cherche et écrit des fichiers dans un dossier de travail.
-Tout se passe sur ton ordinateur : ELY ne contacte aucun serveur et n'envoie aucune donnée. Il dialogue uniquement avec le moteur de ton choix, sur ta machine ou ton réseau local : **Ollama** (par défaut) ou un **serveur compatible OpenAI** comme Basalt, llama.cpp, LM Studio ou vLLM. Seul Ollama télécharge des modèles, quand tu le demandes.
+ELY mesure ta machine, te conseille les modèles d'IA qui lui conviennent, les installe, puis te laisse discuter avec **Bunny**, un agent qui lit, cherche et écrit des fichiers, lance des commandes et ouvre des applications.
+Le modèle tourne sur ta machine ou ton réseau. Par défaut, les outils de Bunny ne vont pas sur internet (l'accès web est en option, voir plus bas). ELY dialogue avec le moteur de ton choix, sur ta machine ou ton réseau local : **Ollama** (par défaut) ou un **serveur compatible OpenAI** comme Basalt, llama.cpp, LM Studio ou vLLM. Seul Ollama télécharge des modèles, quand tu le demandes.
 
 ## Installer
 
@@ -48,18 +48,30 @@ Raccourcis : `1` Ma machine · `2` Modèles · `3` Agent · `4` Réglages · `É
 
 ## Ce que Bunny peut faire, et ton contrôle
 
-Bunny dispose de huit outils : lister, lire et chercher des fichiers (libre dans le dossier de travail), écrire et modifier des fichiers, exécuter une commande (60 secondes maximum), lire les infos de la machine et l'heure.
+Bunny peut lister, lire et chercher des fichiers (texte, PDF, Word, Excel), en écrire et en modifier, exécuter des commandes (au premier plan 60 secondes au plus, ou en arrière-plan), ouvrir des applications, des fichiers et des dossiers, et lire les infos de la machine et l'heure.
+
+Réglages → **Fichiers et commandes** : ajoute des dossiers en lecture seule ou en modification, choisis le terminal (Windows) et le nombre d'étapes.
 
 Réglages → **Politique d'autorisation** :
 
-- **Toujours demander** (par défaut) : écrire, modifier et exécuter demandent ton accord, à chaque fois.
-- **Écritures automatiques** : seules les commandes demandent ton accord.
-- **Tout autoriser** : plus aucune question. Une fenêtre de confirmation s'affiche avant d'activer ce mode, car une commande mal choisie peut effacer ou modifier des données de ta machine.
+- **Toujours demander** (par défaut) : écrire, modifier, exécuter et ouvrir demandent ton accord, à chaque fois.
+- **Écritures automatiques** : seules les écritures dans l'atelier passent sans question.
+- **Tout autoriser** : plus de question pour agir. Une fenêtre de confirmation s'affiche avant d'activer ce mode, car une commande mal choisie peut effacer ou modifier des données de ta machine.
 
-Dans tous les cas, les fichiers lus ou écrits restent dans le dossier de travail (les chemins qui en sortent, y compris par un lien symbolique, sont refusés). Les **commandes**, elles, s'exécutent avec tes droits et ne sont pas confinées au dossier : c'est la raison pour laquelle elles demandent ton accord par défaut.
+Dans tous les cas, **lire hors des dossiers autorisés demande ton accord**, et les outils de fichiers n'y écrivent jamais. Les réglages d'ELY (et tes clés) leur sont fermés. Les **commandes**, elles, s'exécutent avec tes droits et ne sont pas confinées aux dossiers : c'est la raison pour laquelle elles demandent ton accord par défaut.
 Une modification de fichier peut être annulée depuis la carte de l'outil ou la notification qui suit. Le bouton **Arrêter** interrompt Bunny à tout moment.
 
 Les modèles « cloud » d'Ollama sont volontairement écartés : ELY ne propose que des modèles qui tournent sur ta machine.
+
+## Accès web (en option)
+
+Réglages → **Accès à internet**. Désactivé par défaut.
+
+- Bunny peut alors **lire une page** publique. Pour qu'il puisse **chercher**, ajoute une clé API Ollama (compte gratuit, `ollama.com/settings/keys`) ou l'adresse de ton **SearXNG**.
+- La première page d'un site et la première recherche demandent ton accord (sauf en « Tout autoriser »).
+- Dès que Bunny a lu tes fichiers, chaque requête web est montrée en entier avant de partir.
+- Dès qu'il a lu une page web, il redemande ton accord avant d'écrire, de modifier ou d'exécuter.
+- Ta machine et ton réseau local sont refusés. Détails dans `README.md`.
 
 ## Où sont mes données ?
 
@@ -77,7 +89,7 @@ Prérequis : Node.js 22.
 ```bash
 npm install
 npm start            # lance ELY en développement
-npm test             # 44 tests (moteurs Ollama et OpenAI, sécurité des outils, recommandations, flux de l'app)
+npm test             # 144 tests (moteurs, sécurité des outils, fichiers et commandes, accès web, flux de l'app)
 npm run dist:linux   # AppImage + .deb dans dist/
 npm run dist:win-installer   # installeur Windows (nécessite makensis ; fonctionne aussi depuis Linux)
 ```

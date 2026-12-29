@@ -102,6 +102,7 @@
           <button class="sugg" data-act="chip" data-cmd="Cherche le mot « plan » dans les fichiers de l’atelier"><span class="ic" data-ic="search"></span>Chercher un mot</button>
           <button class="sugg" data-act="chip" data-cmd="Que sais-tu faire ?"><span class="ic" data-ic="sparkles"></span>Que sais-tu faire ?</button>
         </div>
+        <div class="jobs" id="jobsBar" aria-label="Commandes en arrière-plan" hidden></div>
         <div class="status-strip">
           <span class="sdot"></span>
           <span class="eq"><span></span><span></span><span></span></span>
@@ -112,7 +113,7 @@
           <textarea id="input" rows="1" maxlength="8000" placeholder="Demande quelque chose à Bunny…" aria-label="Message à Bunny"></textarea>
           <button class="send-btn empty" id="sendBtn" data-act="send" aria-label="Envoyer (Entrée)" title="Envoyer (Entrée)"></button>
         </div>
-        <div class="hint-row"><span>Entrée ⏎ envoyer · Maj+Entrée nouvelle ligne</span><span>100 % local · aucune donnée ne quitte ta machine</span></div>
+        <div class="hint-row"><span>Entrée ⏎ envoyer · Maj+Entrée nouvelle ligne</span><span id="privacyHint">100 % local · aucune donnée ne quitte ta machine</span></div>
       </div>
     </div>
   </section>
@@ -330,6 +331,34 @@ python -m piper_tts.download_voices fr_FR-siwis-medium</pre>
             <button class="switch violet" id="swThinkDef" data-act="set-think" role="switch" aria-checked="false" aria-label="Réflexion par défaut"></button></div>
         </div>
 
+        <div class="set-card" id="filesCard">
+          <h3><span class="ic" data-ic="folder"></span>Fichiers et commandes</h3>
+          <p class="set-desc">Ce que Bunny peut atteindre en dehors de son atelier.</p>
+          <div class="set-row col"><div class="sl"><b>Dossiers autorisés</b><span>Bunny les lit sans demander. Ailleurs, il demande avant de lire. « Vider l’atelier » ne les touche jamais.</span></div>
+            <div class="folders" id="folderList"></div>
+            <div class="presets"><button class="btn sm" data-act="folder-add"><span class="ic" data-ic="plus"></span>Ajouter un dossier</button></div></div>
+          <div class="set-row" id="shellRow" hidden><div class="sl"><b>Terminal des commandes</b><span>L’invite de commandes est l’ancien réglage d’ELY</span></div>
+            <div class="seg" role="group" aria-label="Terminal des commandes"><button data-act="shell" data-shell="powershell" class="active">PowerShell</button><button data-act="shell" data-shell="cmd">Invite de commandes</button></div></div>
+          <div class="set-row"><div class="sl"><b>Étapes maximum</b><span>Actions que Bunny enchaîne avant de s’arrêter</span></div>
+            <span class="selectwrap"><select id="setSteps" aria-label="Étapes maximum"><option value="10">10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select><span class="ic" data-ic="chevd"></span></span></div>
+        </div>
+
+        <div class="set-card" id="webCard">
+          <h3><span class="ic" data-ic="globe"></span>Accès à internet</h3>
+          <p class="set-desc">Laisse Bunny lire des pages et chercher sur le web.</p>
+          <div class="set-row"><div class="sl"><b>Accès web</b><span>Coupé, Bunny n’a pas ces outils. Les commandes qu’il lance peuvent quand même joindre internet.</span></div>
+            <button class="switch" id="swWeb" data-act="set-web" role="switch" aria-checked="false" aria-label="Accès web"></button></div>
+          <div id="webOptions" hidden>
+            <div class="set-row"><div class="sl"><b>Service de recherche</b><span id="webHint"></span></div>
+              <div class="seg" role="group" aria-label="Service de recherche"><button data-act="web-provider" data-provider="ollama" class="active">Ollama</button><button data-act="web-provider" data-provider="searxng">SearXNG</button></div></div>
+            <div class="set-row col" id="webOllama"><div class="sl"><b>Clé API Ollama</b><span>Compte gratuit, clé à créer sur ollama.com/settings/keys. Elle reste sur cet ordinateur.</span></div>
+              <div class="path-row"><input class="txt-input" id="setWebKey" type="password" spellcheck="false" autocomplete="off" aria-label="Clé API Ollama"><button class="btn sm" data-act="web-key-clear" id="webKeyClear" hidden><span class="ic" data-ic="trash"></span>Effacer</button></div></div>
+            <div class="set-row col" id="webSearx" hidden><div class="sl"><b>Adresse de ton SearXNG</b><span>Son fichier settings.yml doit autoriser le format « json » (search.formats).</span></div>
+              <input class="txt-input" id="setWebUrl" placeholder="http://127.0.0.1:8888" spellcheck="false" autocomplete="off" aria-label="Adresse de ton SearXNG"></div>
+            <div class="set-row"><div class="sl"><span id="webStatus"></span></div></div>
+          </div>
+        </div>
+
         <div class="set-card">
           <h3><span class="ic" data-ic="layers"></span>Compétences &amp; outils</h3>
           <p class="set-desc">Apprends de nouvelles choses à Bunny. Écris « /nom » dans le chat pour appeler une compétence.</p>
@@ -365,7 +394,7 @@ python -m piper_tts.download_voices fr_FR-siwis-medium</pre>
 
         <div class="set-card">
           <h3><span class="ic" data-ic="download"></span>Données</h3>
-          <p class="set-desc">Tout est enregistré sur ta machine, rien n’est envoyé ailleurs.</p>
+          <p class="set-desc">Tout est enregistré sur ta machine.</p>
           <div class="set-row"><div class="sl"><b>Exporter la conversation</b><span>Messages, outils et statistiques (.json)</span></div>
             <button class="btn sm" data-act="export-conv"><span class="ic" data-ic="download"></span>Exporter</button></div>
           <div class="set-row"><div class="sl"><b>Exporter l’atelier</b><span>Les fichiers texte du dossier de travail (.json)</span></div>

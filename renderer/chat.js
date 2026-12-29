@@ -134,7 +134,8 @@ function toolNodeHTML(m) {
   }
   let extra = '';
   if (t.status === 'pending') {
-    extra = '<div class="tool-approve"><span>Autoriser cette action ?</span><span class="btns">'
+    extra = (t.reason ? '<div class="tool-why">' + ic('shield', 13) + '<span>' + esc(t.reason) + '</span></div>' : '')
+      + '<div class="tool-approve"><span>Autoriser cette action ?</span><span class="btns">'
       + '<button class="btn acc sm" data-act="approve" data-id="' + esc(t.id) + '">' + ic('check', 13) + 'Autoriser</button>'
       + '<button class="btn ghost-red sm" data-act="refuse" data-id="' + esc(t.id) + '">' + ic('x', 13) + 'Refuser</button></span></div>';
   } else if (t.status === 'ok' && t.undoable) {
@@ -202,7 +203,7 @@ const findTool = (id) => S.thread.find((m) => m.role === 'tool' && m.tool.id ===
 function welcomeMessage() {
   return {
     id: uid(), role: 'agent', local: true, ts: Date.now(),
-    text: 'Salut ! Ton atelier est prêt. Demande-moi de lister, lire, chercher ou écrire des fichiers — je te demande ton accord avant toute action sensible.',
+    text: 'Salut ! Ton atelier est prêt. Demande-moi de trouver, lire ou écrire des fichiers, d’ouvrir une application ou de lancer une commande — je te demande ton accord avant toute action sensible.',
   };
 }
 function resetThread() {
@@ -297,8 +298,8 @@ let stashedThread = null;
 const cue = (name) => { if (!remoteTurn) sfx(name); };
 function toThreadMessage(item) {
   if (item.kind === 'tool') {
-    const { id, name, args, command, status, result, undoable, undone } = item;
-    return { id: uid(), role: 'tool', ts: item.ts, tool: { id, name, args: args || {}, command, status, result, undoable, undone } };
+    const { id, name, args, command, target, reason, status, result, undoable, undone } = item;
+    return { id: uid(), role: 'tool', ts: item.ts, tool: { id, name, args: args || {}, command, target, reason, status, result, undoable, undone } };
   }
   return { id: uid(), role: item.kind, ts: item.ts, text: item.text };
 }
@@ -323,8 +324,21 @@ function loadTranscript(past) {
   syncPendingUI();
 }
 
+/** Les commandes encore en route, avec un bouton pour les arrêter. */
+function renderJobs(jobs) {
+  const running = (jobs || []).filter((job) => job.running);
+  const bar = $('#jobsBar');
+  bar.hidden = !running.length;
+  setHTML(bar, running.map((job) => '<div class="job"><span class="cdot"></span><span>En arrière-plan</span><code title="' + esc(job.command) + '">'
+    + esc(job.command) + '</code><button class="btn ghost-red sm" data-act="job-stop" data-id="' + esc(job.id) + '">' + ic('stop', 12) + 'Arrêter</button></div>').join(''));
+}
+
 function onChat(ev) {
   switch (ev.type) {
+    case 'jobs':
+      if (S.server) S.server.jobs = ev.jobs;
+      renderJobs(ev.jobs);
+      break;
     case 'user':
       remoteTurn = ev.source !== 'main';
       if (remoteTurn) addMessage({ id: uid(), role: 'user', ts: Date.now(), text: ev.text });
@@ -391,7 +405,10 @@ function onChat(ev) {
       finishAgent(null, false);
       const m = {
         id: uid(), role: 'tool', ts: Date.now(),
-        tool: { id: ev.id, name: ev.name, args: ev.args || {}, command: ev.command || '', status: ev.needs_approval ? 'pending' : 'running', result: null, undoable: false },
+        tool: {
+          id: ev.id, name: ev.name, args: ev.args || {}, command: ev.command || '', target: ev.target || '', reason: ev.reason || '',
+          status: ev.needs_approval ? 'pending' : 'running', result: null, undoable: false,
+        },
       };
       addMessage(m);
       if (ev.needs_approval) {
@@ -415,11 +432,11 @@ function onChat(ev) {
       } else if (t.status === 'error') {
         cue('err');
       } else {
-        cue(t.name === 'write_file' || t.name === 'edit_file' || t.name === 'run_command' ? 'ok' : 'tick');
+        cue(t.name === 'write_file' || t.name === 'edit_file' || t.name === 'run_command' || t.name === 'open_item' ? 'ok' : 'tick');
       }
       if (t.undoable) {
-        const file = (t.args && t.args.path) || '';
-        toast('ok', '<b>' + esc(file) + '</b> ' + (t.name === 'edit_file' ? 'modifié' : 'enregistré') + ' dans l’atelier', () => undoTool(t.id));
+        const file = t.target || (t.args && t.args.path) || '';
+        toast('ok', '<b>' + esc(file) + '</b> ' + (t.name === 'edit_file' ? 'modifié' : 'enregistré') + (t.target ? '' : ' dans l’atelier'), () => undoTool(t.id));
       }
       if (t.name === 'write_file' || t.name === 'edit_file' || t.name === 'run_command') refreshWorkspace();
       syncPendingUI();

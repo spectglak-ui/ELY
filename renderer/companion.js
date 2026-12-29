@@ -165,7 +165,8 @@ function toolHTML(m) {
   let body = '';
   if (m.status === 'pending') {
     // La commande ou le contenu exact reste visible au moment de décider.
-    body = args + '<div class="btns"><button type="button" class="yes" data-act="approve" data-id="' + esc(m.id) + '"' + (m.armed ? '' : ' disabled') + '>Autoriser</button>'
+    body = args + (m.reason ? '<div class="why">' + esc(m.reason) + '</div>' : '')
+      + '<div class="btns"><button type="button" class="yes" data-act="approve" data-id="' + esc(m.id) + '"' + (m.armed ? '' : ' disabled') + '>Autoriser</button>'
       + '<button type="button" class="no" data-act="refuse" data-id="' + esc(m.id) + '"' + (m.armed ? '' : ' disabled') + '>Refuser</button></div>';
   } else {
     body = '<details' + (m.open ? ' open' : '') + '><summary>Détails</summary>' + args
@@ -318,7 +319,10 @@ function onChat(ev) {
     }
     case 'tool': {
       finishAnswer();
-      const m = add({ kind: 'tool', id: ev.id, name: ev.name, args: ev.args || {}, command: ev.command || '', status: ev.needs_approval ? 'pending' : 'running', result: null });
+      const m = add({
+        kind: 'tool', id: ev.id, name: ev.name, args: ev.args || {}, command: ev.command || '', target: ev.target || '', reason: ev.reason || '',
+        status: ev.needs_approval ? 'pending' : 'running', result: null,
+      });
       showTyping();
       if (ev.needs_approval) {
         arm(m);

@@ -55,10 +55,8 @@ const host = {
   },
   openPath: (target) => shell.openPath(target),
   copy: (text) => clipboard.writeText(String(text)),
-  async chooseFolder(defaultPath) {
-    const result = await dialog.showOpenDialog(win, {
-      title: 'Choisir le dossier de travail de Bunny', defaultPath, properties: ['openDirectory', 'createDirectory'],
-    });
+  async chooseFolder(defaultPath, title = 'Choisir le dossier de travail de Bunny') {
+    const result = await dialog.showOpenDialog(win, { title, defaultPath, properties: ['openDirectory', 'createDirectory'] });
     return result.canceled ? null : result.filePaths[0];
   },
   async saveText(name, text) {

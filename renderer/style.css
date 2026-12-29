@@ -201,6 +201,16 @@ details[open]>summary .chev{transform:rotate(90deg)}
 .tool.error .tool-res pre{border-left-color:var(--red)}
 .tool-approve{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:12px;padding-top:12px;font-size:13px;color:var(--tx2)}
 .tool-approve .btns{margin-left:auto;display:flex;gap:8px}
+.tool-why{display:flex;gap:8px;align-items:flex-start;margin-top:12px;font-size:12.5px;line-height:1.5;color:var(--carrot)}
+.tool-why .ic{flex:none;margin-top:3px;color:var(--carrot)}
+.folders{display:flex;flex-direction:column;gap:7px}
+.folder-row{display:flex;align-items:center;gap:8px}
+.folder-row .p-path{flex:1;min-width:0;font-family:var(--fm);font-size:12px;color:var(--tx2);overflow-wrap:anywhere}
+.folders .empty{font-size:12px;color:var(--tx3)}
+.jobs{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
+.job{display:flex;align-items:center;gap:9px;border:1px solid var(--line2);border-radius:10px;padding:5px 6px 5px 11px;font-size:12px;color:var(--tx2)}
+.job .cdot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--cyan);animation:pulse 1.5s infinite}
+.job code{flex:1;min-width:0;font-family:var(--fm);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .copy-mini{position:absolute;top:7px;right:7px;opacity:0;transition:.18s}
 .tool-args:hover .copy-mini{opacity:1}
 .jump{position:absolute;right:26px;bottom:16px;z-index:5;display:none;align-items:center;gap:7px;padding:8px 14px;border-radius:99px;background:var(--acc);color:var(--acc-ink);font-size:12px;font-weight:700;box-shadow:0 8px 24px -6px var(--acc-glow);animation:rise .3s}

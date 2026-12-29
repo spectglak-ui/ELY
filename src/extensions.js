@@ -8,13 +8,14 @@ const path = require('node:path');
 
 const config = require('./config');
 const tools = require('./tools');
+const web = require('./web');
 
 const EXAMPLES = path.join(__dirname, 'exemples');
 const SKILL_NAME = /^[\p{L}\p{N}_-]{1,40}$/u;
 const TOOL_NAME = /^[a-z][a-z0-9_]{1,39}$/;
 const PLACEHOLDER = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 const TYPES = { texte: 'string', nombre: 'number', booleen: 'boolean', chemin: 'string' };
-const RESERVED = new Set([...tools.DEFINITIONS.map((d) => d.function.name), 'use_skill']);
+const RESERVED = new Set([...tools.agentDefinitions().map((d) => d.function.name), ...web.NAMES, 'use_skill']);
 const MAX_SKILL = 12000; // caractères : au-delà, un petit modèle n'a plus de place pour travailler
 const MAX_SKILLS = 40;
 const MAX_TOOLS = 20;

@@ -10,6 +10,7 @@ const bench = require('./bench');
 const companion = require('./companion');
 const config = require('./config');
 const { Ollama, EngineError, checkName } = require('./engine');
+const { Jobs } = require('./jobs');
 const { OpenAICompat, normalizeUrl, checkModel } = require('./engine-openai');
 const evaluate = require('./evaluate');
 const extensions = require('./extensions');
@@ -18,12 +19,14 @@ const { Monitor } = require('./monitor');
 const recommend = require('./recommend');
 const tools = require('./tools');
 const voice = require('./voice');
+const web = require('./web');
 const pkg = require('../package.json');
 
 const APPROVAL_TIMEOUT = 600000;
 const LOG_LIMIT = 200;
 const CONTEXT_SIZES = [0, 4096, 8192, 16384, 32768, 65536, 131072, 262144];
 const ACCENTS = ['lime', 'carrot', 'violet', 'cyan'];
+const MAX_FOLDERS = 20;
 
 function stamp() {
   return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -45,9 +48,9 @@ class App {
    * @param {object} options
    * @param {Ollama} [options.engine]
    * @param {object} [options.host] send(channel, payload), openExternal(url), openPath(path),
-   *                                 chooseFolder(), saveText(name, text)
+   *                                 chooseFolder(defaultPath, title), saveText(name, text)
    */
-  constructor({ engine, host } = {}) {
+  constructor({ engine, host, webOptions } = {}) {
     this.ollama = engine || new Ollama();
     this.host = host || {};
     this.settings = config.loadSettings();
@@ -63,6 +66,8 @@ class App {
     this.pulls = new Map();
     this.capabilityCache = new Map();
     this.agent = new Agent(this.engine);
+    this.web = new web.Web(() => this.settings, webOptions);
+    this.jobs = new Jobs({ onChange: () => this.emit('chat', { type: 'jobs', jobs: this.jobs.list() }) });
     this.chat = null;           // { controller } pendant une réponse
     this.approvals = new Map(); // id -> decide(allow)
     this.undo = new Map();      // id d'outil -> état du fichier avant modification
@@ -74,6 +79,7 @@ class App {
     this.resetSnapshot = null;
     this.previousMessages = null;
     this.previousUndo = null;
+    this.previousSeen = null;
     // Ce que les fenêtres affichent : une fenêtre ouverte après coup retrouve la conversation en cours.
     this.log = [];
     this.logAnswer = null;
@@ -107,7 +113,7 @@ class App {
 
   /** Réglages montrés à l'interface : la clé API ne quitte jamais ce processus. */
   publicSettings(settings = this.settings) {
-    return { ...settings, engine_key: '', engine_key_set: !!settings.engine_key };
+    return { ...settings, engine_key: '', engine_key_set: !!settings.engine_key, web_key: '', web_key_set: !!settings.web_key };
   }
 
   busy() {
@@ -283,6 +289,22 @@ class App {
     }
     if (engineTouched && next.engine === 'openai') normalizeUrl(next.engine_url);
     if (next.engine !== this.settings.engine && !('model' in changes)) next.model = '';
+    if ('web' in changes) next.web = !!changes.web;
+    if ('web_provider' in changes) {
+      if (!web.PROVIDERS.includes(changes.web_provider)) throw new EngineError('Service de recherche inconnu.');
+      next.web_provider = changes.web_provider;
+    }
+    if ('web_url' in changes) {
+      const text = String(changes.web_url || '').trim();
+      next.web_url = text ? web.searxngUrl(text) : '';
+    }
+    if ('web_key' in changes) {
+      const key = String(changes.web_key || '').trim();
+      if (key.length > 500 || !/^[\x21-\x7e]*$/.test(key)) throw new EngineError('Clé API non valide.');
+      next.web_key = key;
+    }
+    if (config.SHELLS.includes(changes.shell)) next.shell = changes.shell;
+    if (config.STEPS.includes(changes.max_steps)) next.max_steps = changes.max_steps;
     if ('think' in changes) next.think = !!changes.think;
     if (['general', 'code', 'rapide'].includes(changes.usage)) next.usage = changes.usage;
     if (['ask', 'auto', 'all'].includes(changes.policy)) next.policy = changes.policy;
@@ -298,14 +320,89 @@ class App {
     return next;
   }
 
-  /** Dit si l'agent doit attendre l'accord de l'utilisateur pour cet outil. */
-  needsApproval(name, extra) {
+  // ---------------------------------------------------------------- dossiers autorisés
+  // Ils ne s'ajoutent que par la boîte de dialogue du système : l'interface ne peut pas en inventer.
+  saveFolders(folders) {
+    this.settings = { ...this.settings, folders };
+    config.save('settings.json', this.settings);
+    return { settings: this.publicSettings() };
+  }
+
+  async addFolder() {
+    if (!this.host.chooseFolder) throw new EngineError('Choix du dossier indisponible.');
+    const chosen = await this.host.chooseFolder(undefined, 'Ajouter un dossier que Bunny peut lire');
+    if (!chosen) return { settings: this.publicSettings() };
+    let folder;
+    try {
+      folder = tools.checkFolder(chosen, false);
+    } catch (err) {
+      throw new EngineError(err.message);
+    }
+    if (this.settings.folders.some((f) => f.path === folder)) throw new EngineError('Ce dossier est déjà dans la liste.');
+    if (this.settings.folders.length >= MAX_FOLDERS) throw new EngineError(`Pas plus de ${MAX_FOLDERS} dossiers.`);
+    // Toujours ajouté en lecture seule : la modification se choisit ensuite.
+    return this.saveFolders([...this.settings.folders, { path: folder, write: false }]);
+  }
+
+  setFolder(folder, write) {
+    if (!this.settings.folders.some((f) => f.path === folder)) throw new EngineError('Ce dossier n\u2019est pas dans la liste.');
+    if (write === true) {
+      try {
+        tools.checkFolder(folder, true);
+      } catch (err) {
+        throw new EngineError(err.message);
+      }
+    }
+    return this.saveFolders(this.settings.folders.map((f) => (f.path === folder ? { path: folder, write: write === true } : f)));
+  }
+
+  removeFolder(folder) {
+    return this.saveFolders(this.settings.folders.filter((f) => f.path !== folder));
+  }
+
+  /**
+   * Dit si l'agent doit attendre l'accord de l'utilisateur pour cet outil :
+   * false, true, ou un texte (accord demandé, avec la raison à afficher).
+   */
+  needsApproval(name, extra, request, { access = null, open = null } = {}) {
     const policy = this.settings.policy;
+    const seen = this.agent.seen;
+    if (web.NAMES.includes(name)) {
+      if (!request) return false; // accès web coupé : l'outil n'existe pas, rien ne partira
+      // Une adresse ou une recherche peut emporter des données : après une lecture, tout est montré.
+      if (seen.local) return 'Bunny a lu des données de ton ordinateur : vérifie ce qui va partir sur internet.';
+      if (policy === 'all' || seen.sites.has(request.site)) return false;
+      const rest = request.name === 'web_search' ? 'les recherches suivantes' : 'les autres pages de ce site';
+      return `Si tu autorises, ${rest} passeront sans redemander dans cette conversation, tant que Bunny n\u2019a lu aucune donnée de ton ordinateur.`;
+    }
+    const custom = !!extra && extra.has(name);
+    const afterWeb = 'Une page web a été lue dans cette conversation : vérifie bien avant d\u2019accepter.';
+    // Hors des dossiers autorisés, la lecture elle-même demande l'accord, quelle que soit la politique.
+    if (access && access.zone === 'outside') {
+      if (tools.granted(seen.paths, access)) return false;
+      if (seen.web) return afterWeb;
+      if (tools.isBroad(access.target)) return 'Hors des dossiers autorisés. C\u2019est un dossier très large : Bunny redemandera à chaque fois.';
+      const after = {
+        read_file: 'relire ce fichier', list_files: 'relire la liste de ce dossier',
+        find_files: 'voir les noms de tout ce que contient ce dossier, sous-dossiers compris,',
+        search_files: 'lire tous les fichiers de ce dossier et de ses sous-dossiers',
+      }[name];
+      return `Hors des dossiers autorisés. Si tu autorises, Bunny pourra ${after} sans redemander dans cette conversation.`;
+    }
+    // Une adresse peut emporter des données, comme pour le web.
+    if (open && open.url && seen.local) return 'Bunny a lu des données de ton ordinateur : vérifie l\u2019adresse avant qu\u2019elle parte.';
+    // Une page web peut contenir des consignes cachées : après en avoir lu une, rien de sensible sans toi.
+    if (seen.web && (custom || tools.SENSITIVE.includes(name))) {
+      return afterWeb;
+    }
     // Outil ajouté par l'utilisateur : accord demandé, sauf s'il a écrit « "accord": false » dans son fichier.
-    if (extra && extra.has(name)) return policy !== 'all' && extra.confirms(name);
+    if (custom) return policy !== 'all' && extra.confirms(name);
     if (!tools.SENSITIVE.includes(name)) return false;
     if (policy === 'all') return false;
-    if (policy === 'auto') return name === 'run_command';
+    // « Écritures automatiques » ne vaut que pour l'atelier.
+    if (policy === 'auto' && (name === 'write_file' || name === 'edit_file')) {
+      return access && access.zone === 'folder' ? 'Ce dossier n\u2019est pas l\u2019atelier : y écrire demande toujours ton accord.' : false;
+    }
     return true;
   }
 
@@ -345,6 +442,7 @@ class App {
       bench_job: this.benchJob, eval_job: this.evalJob,
       settings: this.publicSettings(), chat_busy: !!this.chat, engine_test: this.engineTest,
       catalog_date: recommend.loadCatalog().checked,
+      jobs: this.jobs.list(),
       platform: process.platform,
     };
   }
@@ -407,7 +505,7 @@ class App {
       case 'tool':
         this.logAnswer = null;
         add({
-          kind: 'tool', id: event.id, name: event.name, args: event.args, command: event.command || '',
+          kind: 'tool', id: event.id, name: event.name, args: event.args, command: event.command || '', target: event.target || '', reason: event.reason || '',
           status: event.needs_approval ? 'pending' : 'running', result: null, undoable: false,
         });
         break;
@@ -458,7 +556,7 @@ class App {
     const caps = await this.capabilities(model.name, model.digest);
     let workspace;
     try {
-      workspace = new tools.Workspace(this.settings.workspace);
+      workspace = new tools.Workspace(this.settings.workspace, this.settings.folders);
     } catch (err) {
       throw new EngineError(`Dossier de travail inutilisable : ${err.message}`);
     }
@@ -496,7 +594,9 @@ class App {
         await this.agent.run(text, {
           model: model.name, capabilities: caps, workspace, hardware: hw, numCtx, extensions: extra, persona,
           temperature: this.settings.temperature, think: this.settings.think,
-          emit, approve, needsApproval: (name) => this.needsApproval(name, extra), signal: controller.signal, undo: this.undo,
+          emit, approve, needsApproval: (name, request, details) => this.needsApproval(name, extra, request, details),
+          shell: this.settings.shell, maxSteps: this.settings.max_steps, jobs: this.jobs,
+          web: this.settings.web ? this.web : null, signal: controller.signal, undo: this.undo,
         });
       } catch (err) {
         emit({ type: 'error', text: err.message });
@@ -526,6 +626,7 @@ class App {
     if (this.chat) throw new EngineError('Arrête d\u2019abord la réponse en cours.');
     this.previousMessages = this.agent.messages;
     this.previousUndo = new Map(this.undo);
+    this.previousSeen = this.agent.seen;
     this.agent.reset();
     this.undo.clear();
     this.previousLog = this.log;
@@ -538,6 +639,7 @@ class App {
     if (this.chat) throw new EngineError('Arrête d\u2019abord la réponse en cours.');
     if (!this.previousMessages) throw new EngineError('Rien à restaurer.');
     this.agent.messages = this.previousMessages;
+    this.agent.seen = this.previousSeen;
     for (const [id, snapshot] of this.previousUndo) this.undo.set(id, snapshot);
     this.previousMessages = null;
     this.log = this.previousLog || [];
@@ -670,6 +772,7 @@ class App {
   resetAll() {
     if (this.busy()) throw new EngineError('Attends la fin de la tâche en cours.');
     this.resetSnapshot = { settings: this.settings, hardware: this.hardware, bench: this.bench, results: this.results };
+    this.jobs.stopAll();
     this.settings = { ...config.DEFAULTS };
     this.useEngine();
     this.hardware = null;
@@ -799,6 +902,7 @@ class App {
   async shutdown() {
     this.stopSpeaking();
     this.stop();
+    this.jobs.stopAll();
     this.cancelEvaluation();
     this.cancelEngineTest();
     for (const tag of this.pulls.keys()) this.cancelPull(tag);
@@ -859,6 +963,11 @@ class App {
         const error = await need(host.openPath, 'Ouverture du dossier')(extensions.ensureFolders().root);
         if (error) throw new EngineError(error);
       },
+      folderAdd: () => this.addFolder(),
+      folderSet: ({ path: folder, write }) => this.setFolder(folder, write),
+      folderRemove: ({ path: folder }) => this.removeFolder(folder),
+      jobs: () => this.jobs.list(),
+      jobStop: ({ id }) => this.jobs.stop(id),
       workspaceWipe: () => this.wipeWorkspace(),
       workspaceRestore: ({ token }) => this.restoreWorkspace(token),
       exportWorkspace: async () => ({ saved: await need(host.saveText, 'Enregistrement')(`ely-atelier-${stamp()}.json`, JSON.stringify(this.exportWorkspace(), null, 2)) }),

@@ -121,6 +121,7 @@ const IC = {
   layers: '<path d="M12 3 3 8l9 5 9-5z"/><path d="M3 13l9 5 9-5"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
   play: '<path d="M8 5l12 7-12 7z" fill="currentColor" stroke="none"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".5" fill="currentColor"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
@@ -165,6 +166,12 @@ const TOOLS = {
   write_file: ['Écrire un fichier', 'file'],
   edit_file: ['Modifier un fichier', 'file'],
   run_command: ['Exécuter une commande', 'terminal'],
+  find_files: ['Chercher un fichier', 'search'],
+  check_command: ['Suivre une commande', 'activity'],
+  stop_command: ['Arrêter une commande', 'stop'],
+  open_item: ['Ouvrir', 'expand'],
+  web_search: ['Chercher sur le web', 'globe'],
+  web_fetch: ['Lire une page web', 'globe'],
   system_info: ['Lire les infos de la machine', 'cpu'],
   current_time: ['Lire la date et l’heure', 'info'],
   use_skill: ['Charger une compétence', 'sparkles'],
@@ -174,18 +181,23 @@ const toolMeta = (name) => TOOLS[name] || [name || 'Outil', 'terminal'];
 function toolArgsHTML(t) {
   const a = t.args || {};
   const str = (v) => (typeof v === 'string' ? v : JSON.stringify(v));
+  // Appel web : exactement ce qui part sur internet.
+  if (t.name === 'web_fetch' || t.name === 'web_search' || t.name === 'open_item') return t.command ? esc(t.command) : hlJSON(a);
   if (t.command) return '$ ' + esc(t.command);
-  if (t.name === 'write_file') return '<span class="tw-file">' + esc(str(a.path ?? '')) + '</span>\n\n' + esc(str(a.content ?? ''));
+  // Hors de l'atelier, on montre le chemin réel (les liens sont suivis), pas celui écrit par le modèle.
+  const file = '<span class="tw-file">' + esc(str(t.target || a.path || '')) + '</span>';
+  if (t.name === 'write_file') return file + '\n\n' + esc(str(a.content ?? ''));
   if (t.name === 'edit_file') {
-    return '<span class="tw-file">' + esc(str(a.path ?? '')) + '</span>\n\nRemplacer :\n' + esc(str(a.old_text ?? '')) + '\n\nPar :\n' + esc(str(a.new_text ?? ''));
+    return file + '\n\nRemplacer :\n' + esc(str(a.old_text ?? '')) + '\n\nPar :\n' + esc(str(a.new_text ?? ''));
   }
-  if (t.name === 'run_command') return '$ ' + esc(str(a.command ?? ''));
-  return hlJSON(a);
+  if (t.name === 'run_command') return '$ ' + esc(str(a.command ?? '')) + (isBackground(a) ? '\n(en arrière-plan : continue après la réponse)' : '');
+  return (t.target ? file + '\n' : '') + hlJSON(a);
 }
+const isBackground = (a) => a.background === true || a.background === 'true';
 function toolCopyText(t) {
   const a = t.args || {};
   if (t.command) return t.command;
-  if (t.name === 'write_file') return String(a.path ?? '') + '\n\n' + String(a.content ?? '');
+  if (t.name === 'write_file') return String(t.target || a.path || '') + '\n\n' + String(a.content ?? '');
   if (t.name === 'run_command') return String(a.command ?? '');
   return JSON.stringify(a, null, 2);
 }
@@ -230,7 +242,7 @@ function saveUi() {
   } catch { /* stockage indisponible */ }
 }
 const settings = () => (S.server && S.server.settings) || {
-  policy: 'ask', temperature: 0.7, num_ctx: 0, think: false, accent: 'lime', density: 'comfort', animations: true, sounds: true, workspace: '', model: '',
+  policy: 'ask', temperature: 0.7, num_ctx: 0, think: false, accent: 'lime', density: 'comfort', animations: true, sounds: true, workspace: '', model: '', web: false,
 };
 const installedList = () => (S.server ? S.server.installed : []);
 const pendingTools = () => S.thread.filter((m) => m.role === 'tool' && m.tool.status === 'pending');

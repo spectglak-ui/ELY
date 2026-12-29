@@ -50,6 +50,8 @@ function applySettings() {
   updateWdHint();
   updateCtx();
   renderEngineSettings();
+  renderWebSettings();
+  renderFileSettings();
   if (S.server) updateModelSelect();
 }
 /** Enregistre un ou plusieurs réglages ; l'interface bouge tout de suite et revient en arrière en cas d'échec. */
@@ -148,6 +150,83 @@ async function runEngineTest() {
   }
 }
 
+/* ---------- Fichiers et commandes ---------- */
+function renderFileSettings() {
+  const s = settings();
+  const rows = (s.folders || []).map((folder) => '<div class="folder-row"><span class="p-path">' + esc(folder.path) + '</span>'
+    + '<span class="selectwrap"><select data-path="' + esc(folder.path) + '" aria-label="Droits sur ce dossier">'
+    + '<option value="read"' + (folder.write ? '' : ' selected') + '>Lecture seule</option>'
+    + '<option value="write"' + (folder.write ? ' selected' : '') + '>Lecture et modification</option></select>' + ic('chevd', 14) + '</span>'
+    + '<button class="btn icon sm" data-act="folder-remove" data-path="' + esc(folder.path) + '" aria-label="Retirer ce dossier" title="Retirer">' + ic('x', 13) + '</button></div>');
+  setHTML('#folderList', rows.join('') || '<span class="empty">Aucun : seul l’atelier est lu sans demander.</span>');
+  $('#shellRow').hidden = !S.server || S.server.platform !== 'win32';
+  $$('[data-act="shell"]').forEach((b) => b.classList.toggle('active', b.dataset.shell === s.shell));
+  $('#setSteps').value = String(s.max_steps);
+}
+async function changeFolders(action, args) {
+  const res = await act(action, args);
+  // Refusé : la liste affichée revient à ce qui est enregistré.
+  if (res === undefined) $('#folderList').__html = '';
+  else if (res.settings) {
+    S.server.settings = res.settings;
+    savedFlash();
+  }
+  applySettings();
+}
+
+/* ---------- Accès web ---------- */
+function renderWebSettings() {
+  const s = settings();
+  const on = !!s.web;
+  const searx = s.web_provider === 'searxng';
+  $('#swWeb').setAttribute('aria-checked', String(on));
+  $('#webOptions').hidden = !on;
+  $$('[data-act="web-provider"]').forEach((b) => b.classList.toggle('active', b.dataset.provider === (searx ? 'searxng' : 'ollama')));
+  $('#webOllama').hidden = searx;
+  $('#webSearx').hidden = !searx;
+  const url = $('#setWebUrl');
+  if (document.activeElement !== url) url.value = s.web_url || '';
+  $('#setWebKey').placeholder = s.web_key_set ? 'Clé enregistrée — écris-en une autre pour la remplacer' : 'Aucune clé';
+  $('#webKeyClear').hidden = !s.web_key_set;
+  setHTML('#webHint', searx ? 'Ton instance SearXNG.' : 'Les recherches partent vers ollama.com.');
+  const ready = searx ? !!s.web_url : !!s.web_key_set;
+  setHTML('#webStatus', ready ? 'Bunny peut chercher et lire des pages.'
+    : 'Bunny peut lire une page dont tu donnes l’adresse. Pour chercher, ' + (searx ? 'indique l’adresse de ton SearXNG.' : 'ajoute ta clé.'));
+  setHTML('#privacyHint', on ? 'Modèle local · accès web activé' : '100 % local · aucune donnée ne quitte ta machine');
+}
+async function setWeb(on) {
+  if (await saveSettings({ web: on })) {
+    sfx('toggle');
+    toast('info', on ? 'Accès web activé.' : 'Accès web coupé.');
+  }
+}
+async function setWebProvider(provider) {
+  if (await saveSettings({ web_provider: provider })) sfx('toggle');
+}
+async function changeWebUrl(input) {
+  const value = input.value.trim();
+  if (value !== (settings().web_url || '')) await saveSettings({ web_url: value });
+  input.value = settings().web_url || '';
+}
+/** Comme la clé du moteur : elle part au programme et n'est jamais gardée dans l'interface. */
+async function saveWebKey(input) {
+  const value = input.value.trim();
+  input.value = '';
+  if (!value) return;
+  if (await act('settings', { web_key: value }) !== undefined) {
+    await refreshState();
+    savedFlash();
+    toast('ok', 'Clé de recherche enregistrée sur cet ordinateur.');
+  }
+}
+async function clearWebKey() {
+  if (await act('settings', { web_key: '' }) !== undefined) {
+    await refreshState();
+    savedFlash();
+    toast('info', 'Clé de recherche effacée.');
+  }
+}
+
 /* ---------- Compétences et outils ---------- */
 async function refreshExtensions() {
   const data = await act('extensions', {}, { quiet: true });
@@ -173,7 +252,7 @@ function onPolicyChange(select) {
   const value = select.value;
   if (value === 'all') {
     openConfirm('Tout autoriser ?',
-      'Bunny pourra écrire des fichiers et exécuter des commandes sans te demander. Une commande mal choisie peut effacer ou modifier des données de ta machine. L’agent reste limité au dossier de travail pour les fichiers, mais pas pour les commandes.',
+      'Bunny pourra écrire des fichiers, exécuter des commandes et ouvrir des applications sans te demander. Une commande mal choisie peut effacer ou modifier des données de ta machine : les commandes ne sont limitées à aucun dossier. Ses outils de fichiers, eux, demandent toujours avant de lire hors des dossiers autorisés. Il te redemandera aussi ton accord autour du web : après une page lue, et avant d’envoyer quoi que ce soit s’il a lu tes fichiers.',
       'Tout autoriser',
       () => { saveSettings({ policy: 'all' }); sfx('toggle'); },
       () => { select.value = settings().policy; });

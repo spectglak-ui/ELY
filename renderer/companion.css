@@ -61,6 +61,7 @@ body.dragging .chat,body.dragging .say{visibility:hidden}
 .tool pre{user-select:text}
 .tw-file{color:var(--acc)}
 .tool details summary{cursor:pointer;color:var(--tx3);font-size:11px;margin-top:4px}
+.tool .why{margin-top:7px;font-size:11.5px;line-height:1.4;color:var(--carrot)}
 .tool .btns{display:flex;gap:7px;margin-top:8px}
 .tool .btns button,.undo{flex:1;padding:6px 10px;border-radius:9px;border:1px solid var(--line);font-weight:600;font-size:12px}
 .tool .btns .yes{background:var(--acc);color:var(--ink);border-color:transparent}

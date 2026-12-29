@@ -20,7 +20,17 @@ const DEFAULTS = {
   engine_url: 'http://127.0.0.1:8080',
   engine_key: '',        // clé API du serveur, si elle est demandée
   engine_model: '',      // nom du modèle, si le serveur ne le liste pas
+  web: false,            // accès à internet pour Bunny (web_fetch, web_search)
+  web_provider: 'ollama', // recherche : ollama (API web d'ollama.com) | searxng (ton instance)
+  web_key: '',           // clé API Ollama, pour la recherche seulement
+  web_url: 'http://127.0.0.1:8888', // adresse de ton instance SearXNG
+  folders: [],           // dossiers autorisés en plus de l'atelier : { path, write }
+  shell: 'powershell',   // terminal des commandes sous Windows : powershell | cmd
+  max_steps: 25,         // nombre d'étapes avant que Bunny s'arrête
 };
+
+const SHELLS = ['powershell', 'cmd'];
+const STEPS = [10, 25, 50, 100];
 
 const ENGINES = ['ollama', 'openai'];
 
@@ -58,7 +68,13 @@ function loadSettings() {
     if (key in stored && typeof stored[key] === typeof DEFAULTS[key]) settings[key] = stored[key];
   }
   if (!ENGINES.includes(settings.engine)) settings.engine = DEFAULTS.engine;
+  if (!['ollama', 'searxng'].includes(settings.web_provider)) settings.web_provider = DEFAULTS.web_provider;
+  settings.folders = (Array.isArray(settings.folders) ? settings.folders : [])
+    .filter((folder) => folder && typeof folder.path === 'string')
+    .map((folder) => ({ path: folder.path, write: folder.write === true }));
+  if (!SHELLS.includes(settings.shell)) settings.shell = DEFAULTS.shell;
+  if (!STEPS.includes(settings.max_steps)) settings.max_steps = DEFAULTS.max_steps;
   return settings;
 }
 
-module.exports = { DEFAULTS, ENGINES, dataDir, load, save, remove, loadSettings };
+module.exports = { DEFAULTS, ENGINES, SHELLS, STEPS, dataDir, load, save, remove, loadSettings };

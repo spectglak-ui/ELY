@@ -226,13 +226,14 @@ describe('Application', () => {
     app.updateSettings({ policy: 'ask' });
   });
 
-  test('l\u2019accès hors du dossier reste refusé même sans demande d\u2019accord', async () => {
+  test('hors du dossier, la lecture demande l\u2019accord même en « Tout autoriser »', async () => {
     await install();
     fs.writeFileSync(path.join(TMP, 'secret.txt'), 'confidentiel');
     app.updateSettings({ policy: 'all' });
-    const got = await chat('Lis le secret');
+    const got = await chat('Lis le secret', false);
     app.updateSettings({ policy: 'ask' });
-    assert.match(got.find((e) => e.type === 'tool_result').result, /Accès refusé/);
+    assert.equal(got.find((e) => e.type === 'tool').needs_approval, true);
+    assert.match(got.find((e) => e.type === 'tool_result').result, /Refusé/);
   });
 
   test('une modification de fichier peut être annulée', async () => {
