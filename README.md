@@ -2,7 +2,7 @@
 
 # ELY
 
-<img width="3456" height="1 728" alt="Design sans titre" src="https://github.com/user-attachments/assets/1ecc81a4-f1c1-4fae-9c67-739968e02ac2" />
+<img width="2304" height="1152" alt="Design sans titre" src="https://github.com/user-attachments/assets/bba31aa8-cb49-42ce-a7a9-5b3f60d0f305" />
 
 **Ton agent IA local. Il mesure ta machine, choisit les modèles qui lui conviennent, et travaille avec toi. Rien ne part sur internet, sauf si tu lui donnes l'accès web ou acceptes une commande qui le fait.**
 
