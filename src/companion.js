@@ -2,6 +2,7 @@
 // Bunny sur le bureau : ses réglages (companion.json) et le placement de sa fenêtre.
 // Ce fichier ne dépend pas d'Electron, pour pouvoir être testé seul.
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const config = require('./config');
@@ -13,6 +14,15 @@ const FILE = 'companion.json';
 const SIZES = { s: 104, m: 140, l: 188 };
 const ACCESSORIES = ['none', 'bowtie', 'glasses', 'hat', 'scarf', 'headphones', 'crown'];
 const VOICE_ENGINES = ['system', 'piper', 'server'];
+const RESOURCES_DIR = path.join(__dirname, '..', 'resources');
+
+const PIPER_VOICES = [
+  { id: 'siwis', label: 'Siwis — Voix féminine (français)', file: 'fr_FR-siwis-medium.onnx' },
+  { id: 'tom', label: 'Tom — Voix masculine (français)', file: 'fr_FR-tom-medium.onnx' },
+  { id: 'upmc', label: 'UPMC — Voix studio (français)', file: 'fr_FR-upmc-medium.onnx' },
+  { id: 'custom', label: 'Fichier personnalisé (.onnx)…', file: '' },
+];
+const PIPER_PRESET_IDS = PIPER_VOICES.map((v) => v.id);
 
 const DEFAULTS = {
   enabled: false,
@@ -30,6 +40,7 @@ const DEFAULTS = {
   voice_rate: 1,
   voice_pitch: 1,
   volume: 0.9,
+  piper_preset: 'siwis',   // siwis | tom | upmc | custom
   piper_path: '',          // programme piper
   piper_voice: '',         // modèle de voix .onnx
   tts_url: '',             // serveur de voix local compatible OpenAI
@@ -77,6 +88,8 @@ function update(current, changes) {
   oneOf('accessory', ACCESSORIES);
   oneOf('size', Object.keys(SIZES));
   oneOf('voice_engine', VOICE_ENGINES);
+  oneOf('piper_preset', PIPER_PRESET_IDS);
+  if (has('piper_preset') && changes.piper_preset !== 'custom') next.piper_voice = '';
   oneOf('whisper_lang', ['auto', 'fr', 'en', 'es', 'de', 'it', 'pt']);
   const number = (key, min, max) => {
     if (!has(key)) return;
@@ -112,21 +125,100 @@ function load() {
   if (!SIZES[settings.size]) settings.size = DEFAULTS.size;
   if (!ACCESSORIES.includes(settings.accessory)) settings.accessory = DEFAULTS.accessory;
   if (!VOICE_ENGINES.includes(settings.voice_engine)) settings.voice_engine = DEFAULTS.voice_engine;
+  if (!PIPER_PRESET_IDS.includes(settings.piper_preset)) settings.piper_preset = DEFAULTS.piper_preset;
+  if (stored.piper_voice && !stored.piper_preset) settings.piper_preset = 'custom';
   for (const key of ['fur', 'eyes', 'accent']) if (!COLOR.test(settings[key])) settings[key] = DEFAULTS[key];
   return settings;
 }
 
 const save = (settings) => config.save(FILE, settings);
 
+const isExistingFile = (p) => {
+  try {
+    return !!p && fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+};
+
+/** Trouve le programme Piper : choix explicite, venv ELY, binaire intégré ou installation système. */
+function detectPiperProgram(settings = {}) {
+  if (settings.piper_path) {
+    return {
+      found: isExistingFile(settings.piper_path),
+      path: settings.piper_path,
+      source: 'custom',
+    };
+  }
+  const exe = process.platform === 'win32' ? 'piper.exe' : 'piper';
+  const venvBin = path.join(config.dataDir(), 'venv', process.platform === 'win32' ? 'Scripts' : 'bin', exe);
+  if (isExistingFile(venvBin)) return { found: true, path: venvBin, source: 'venv' };
+  if (process.platform === 'win32') {
+    const bundled = path.join(RESOURCES_DIR, 'piper', 'piper.exe');
+    if (isExistingFile(bundled)) return { found: true, path: bundled, source: 'bundled' };
+  }
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    if (!dir) continue;
+    const candidate = path.join(dir, exe);
+    if (isExistingFile(candidate)) return { found: true, path: candidate, source: 'system' };
+  }
+  if (process.platform === 'win32') {
+    const roots = [
+      path.join(process.env.APPDATA || '', 'Python'),
+      path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Python'),
+    ];
+    for (const root of roots) {
+      try {
+        for (const entry of fs.readdirSync(root)) {
+          const candidate = path.join(root, entry, 'Scripts', 'piper.exe');
+          if (isExistingFile(candidate)) return { found: true, path: candidate, source: 'system' };
+        }
+      } catch { /* absent */ }
+    }
+  } else {
+    const homeBin = path.join(os.homedir(), '.local', 'bin', 'piper');
+    if (isExistingFile(homeBin)) return { found: true, path: homeBin, source: 'system' };
+  }
+  return { found: false, path: '', source: 'none' };
+}
+
+function builtinVoicePath(id) {
+  const entry = PIPER_VOICES.find((v) => v.id === id && v.file);
+  if (!entry) return '';
+  const target = path.join(RESOURCES_DIR, 'voices', entry.file);
+  return isExistingFile(target) ? target : '';
+}
+
+function resolvePiperVoice(settings = {}) {
+  const preset = settings.piper_preset || 'siwis';
+  if (preset === 'custom') return settings.piper_voice || '';
+  if (settings.piper_voice && !PIPER_PRESET_IDS.includes(settings.piper_preset)) return settings.piper_voice;
+  if (settings.piper_voice && !builtinVoicePath(preset)) return settings.piper_voice;
+  return builtinVoicePath(preset) || settings.piper_voice || '';
+}
+
 /** Ce que les pages reçoivent : les chemins sont montrés, avec l'indication qu'ils existent. */
 function publicView(settings) {
   const files = {};
   for (const key of PATH_KEYS) files[key] = !!settings[key] && fs.existsSync(settings[key]);
+  const piperProgram = detectPiperProgram(settings);
+  const piperPresets = PIPER_VOICES.map((v) => ({
+    id: v.id,
+    label: v.label,
+    builtin: !!v.file,
+    ready: v.file ? !!builtinVoicePath(v.id) : files.piper_voice,
+  }));
+  const presetObj = PIPER_VOICES.find((v) => v.id === (settings.piper_preset || 'siwis'));
+  const voiceLabel = settings.piper_preset !== 'custom' && presetObj && builtinVoicePath(presetObj.id)
+    ? presetObj.label
+    : (settings.piper_voice ? path.basename(settings.piper_voice, '.onnx') : '');
   return {
     ...settings,
     pixels: SIZES[settings.size],
     files,
-    voice_label: settings.piper_voice ? path.basename(settings.piper_voice, '.onnx') : '',
+    piper_program: piperProgram,
+    piper_presets: piperPresets,
+    voice_label: voiceLabel,
     mic_ready: files.whisper_path && files.whisper_model,
   };
 }
@@ -247,6 +339,7 @@ function shape(rects, bunny, bounds) {
 }
 
 module.exports = {
-  DEFAULTS, SIZES, ACCESSORIES, VOICE_ENGINES, PATH_KEYS,
+  DEFAULTS, SIZES, ACCESSORIES, VOICE_ENGINES, PATH_KEYS, PIPER_VOICES, PIPER_PRESET_IDS,
   update, load, save, publicView, persona, clampAnchor, layout, hits, cleanRects, isWayland, x11Relaunch, shape,
+  detectPiperProgram, resolvePiperVoice, builtinVoicePath,
 };

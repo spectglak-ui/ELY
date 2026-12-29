@@ -59,6 +59,25 @@ const host = {
     const result = await dialog.showOpenDialog(win, { title, defaultPath, properties: ['openDirectory', 'createDirectory'] });
     return result.canceled ? null : result.filePaths[0];
   },
+  async chooseLocalModel() {
+    const result = await dialog.showOpenDialog(win, {
+      title: 'Choisir un modèle IA déjà téléchargé',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Modèles IA (.gguf, .basalt)', extensions: ['gguf', 'basalt'] },
+        { name: 'Tous les fichiers', extensions: ['*'] },
+      ],
+    });
+    return result.canceled ? null : result.filePaths[0];
+  },
+  async chooseLora({ folder = false } = {}) {
+    const result = await dialog.showOpenDialog(win, {
+      title: folder ? 'Choisir un dossier LoRA PEFT (adapter_config.json)' : 'Choisir un adaptateur LoRA (.gguf)',
+      properties: [folder ? 'openDirectory' : 'openFile'],
+      filters: folder ? undefined : [{ name: 'Adaptateur LoRA (.gguf)', extensions: ['gguf'] }],
+    });
+    return result.canceled ? null : result.filePaths[0];
+  },
   async saveText(name, text) {
     const safe = path.basename(name).replace(/[^\p{L}\p{N} ._-]/gu, '_') || 'ely.txt';
     const result = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), safe) });

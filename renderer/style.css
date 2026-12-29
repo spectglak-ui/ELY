@@ -559,3 +559,30 @@ body.drawer-open .toasts{right:min(440px,calc(100vw - 32px)) ;max-width:340px}
 .probe .p b{display:block;font-weight:600;color:var(--tx)}
 .probe .p span.d{display:block;margin-top:1px;font-size:11.5px;color:var(--tx3);overflow-wrap:anywhere}
 .probe .p.ok .ic{color:var(--green)}.probe .p.warn .ic{color:var(--amber)}.probe .p.fail .ic{color:var(--red)}
+
+/* ---- Import de modèles locaux & Modules d'amélioration ---- */
+.modal-wide{width:min(580px,100%)}
+.scan-list{margin-top:12px;max-height:200px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:10px;padding:8px;background:#090c12}
+.scan-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 9px;border-radius:8px;background:var(--surf);border:1px solid var(--line)}
+.scan-item b{font-size:12.5px;display:block}
+.scan-item span{font-family:var(--fm);font-size:10.5px;color:var(--tx3);overflow-wrap:anywhere}
+.local-preview{margin-top:14px;padding:12px 14px;border-radius:12px;border:1px solid var(--line2);background:#090c12}
+.loc-opt{display:flex;align-items:center;gap:9px;margin-top:12px;font-size:12.5px;color:var(--tx2);cursor:pointer}
+.loc-opt input{accent-color:var(--acc);width:16px;height:16px}
+.import-prog-card{border-color:rgba(83,212,240,.35);background:linear-gradient(180deg,rgba(83,212,240,.06),#0d1017)}
+.mod-tabs{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.mod-lora-actions{display:flex;gap:8px;flex-wrap:wrap}
+.mod-kind-hint{font-size:12.5px;color:var(--tx3);line-height:1.5;margin-top:-4px}
+.mod-target-card{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:14px 18px}
+.mod-target-card .chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.mod-card{display:grid;grid-template-columns:44px 1fr auto;gap:16px;align-items:center;background:linear-gradient(180deg,var(--surf),#0d1017);border:1px solid var(--line);border-radius:var(--r);padding:15px 18px;transition:.2s}
+.mod-card:hover{border-color:var(--line2)}
+.mod-card.active-mod{border-color:var(--acc-line);box-shadow:0 0 0 1px var(--acc-soft)}
+.mod-card.dim{opacity:.65}
+.mod-badges{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.chip.kind-cap{color:var(--cyan);border-color:rgba(83,212,240,.38);background:rgba(83,212,240,.08)}
+.chip.kind-lora{color:var(--violet);border-color:rgba(167,139,250,.4);background:rgba(167,139,250,.09)}
+.chip.lib{color:var(--tx);border-color:var(--line2);background:var(--over)}
+.mod-compat{font-size:11.5px;color:var(--tx2);margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mod-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+@media (max-width:760px){.mod-card{grid-template-columns:1fr}.mod-actions{justify-content:flex-start}}

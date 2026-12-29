@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+const companion = require('./companion');
 const { EngineError } = require('./engine');
 const { normalizeUrl } = require('./engine-openai');
 
@@ -78,8 +79,14 @@ function chosenFile(file, label) {
 }
 
 async function piper(text, settings, signal) {
-  const program = chosenFile(settings.piper_path, 'le programme Piper');
-  const model = chosenFile(settings.piper_voice, 'la voix Piper (.onnx)');
+  let programPath = settings.piper_path;
+  if (!programPath) {
+    const detected = companion.detectPiperProgram(settings);
+    if (detected.found) programPath = detected.path;
+  }
+  const program = chosenFile(programPath, 'le programme Piper');
+  const voicePath = settings.piper_voice || companion.resolvePiperVoice(settings);
+  const model = chosenFile(voicePath, 'la voix Piper (.onnx)');
   // La hauteur est obtenue en changeant la vitesse de lecture : on compense ici pour garder le débit choisi.
   const length = settings.voice_pitch / settings.voice_rate;
   return withTempDir(async (dir) => {

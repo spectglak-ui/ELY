@@ -55,24 +55,44 @@ function modelRows() {
     return rows;
   }
   const picks = new Map(((srv.advice && srv.advice.picks) || []).map((p) => [p.tag, p.label]));
+  const localByTag = new Map();
+  const extraLocals = [];
+  for (const lm of (srv.local_models || [])) {
+    if (lm.ollama_tag && inst.has(lm.ollama_tag)) localByTag.set(lm.ollama_tag, lm);
+    else extraLocals.push(lm);
+  }
   const rows = [];
   const seen = new Set();
   for (const a of (srv.advice ? srv.advice.models : [])) {
     seen.add(a.tag);
-    rows.push({ tag: a.tag, name: a.name, size: a.size, summary: a.summary, adv: a, inst: inst.get(a.tag) || null, pick: picks.get(a.tag) || null });
+    rows.push({ tag: a.tag, name: a.name, size: a.size, summary: a.summary, adv: a, inst: inst.get(a.tag) || null, pick: picks.get(a.tag) || null, local: localByTag.get(a.tag) || null });
   }
   for (const m of installedList()) {
     if (seen.has(m.name)) continue;
-    rows.push({ tag: m.name, name: m.name, size: m.size_gb, summary: 'Modèle installé en dehors de la sélection d’ELY.', adv: null, inst: m, pick: null });
+    const lm = localByTag.get(m.name) || null;
+    rows.push({
+      tag: m.name, name: m.name, size: m.size_gb,
+      summary: lm ? 'Modèle local importé (' + lm.library + ') prêt dans Ollama.' : 'Modèle installé en dehors de la sélection d’ELY.',
+      adv: null, inst: m, pick: null, local: lm,
+    });
+  }
+  for (const lm of extraLocals) {
+    rows.push({
+      tag: 'local:' + lm.id, name: lm.name, size: lm.size_gb,
+      summary: lm.format === 'basalt'
+        ? 'Modèle local Basalt (.basalt) sur ta machine. Lance Basalt (Serveur OpenAI) pour discuter avec lui.'
+        : 'Fichier .gguf présent sur ta machine. Importe-le dans Ollama ou utilise-le via llama.cpp / LM Studio.',
+      adv: null, inst: null, pick: null, local: lm,
+    });
   }
   const pulls = srv.pulls || {};
   for (const r of rows) {
     r.pull = pulls[r.tag] || null;
-    r.fam = familyOf(r.tag);
+    r.fam = familyOf(r.local ? (r.local.family || r.name) : r.tag);
     r.params = paramsOf(r.tag);
     r.measured = r.inst && r.inst.result ? r.inst.result.score : null;
     r.est = r.adv && r.adv.mode !== 'trop_grand' ? Math.round(r.adv.score * 10) : null;
-    r.rank = r.measured !== null ? r.measured : r.est !== null ? r.est : -1;
+    r.rank = r.measured !== null ? r.measured : r.est !== null ? r.est : (r.local ? 1 : -1);
   }
   return rows;
 }
@@ -125,6 +145,18 @@ function rowActions(row, drawer) {
     }
     return html;
   }
+  if (row.local && !row.inst) {
+    let html = '';
+    if (row.local.format === 'basalt') {
+      html += '<button class="btn acc' + sz + '" data-act="use-basalt-local" data-id="' + esc(row.local.id) + '">' + ic('play', 12) + 'Utiliser avec Basalt</button>';
+    } else if (row.local.format === 'gguf') {
+      const canOllama = S.server.engine.kind === 'ollama' && S.server.engine.running && !S.server.local_import.running;
+      html += '<button class="btn acc' + sz + '" data-act="import-local-ollama" data-id="' + esc(row.local.id) + '"' + (canOllama ? '' : ' disabled title="Lance Ollama pour importer ce .gguf"') + '>' + ic('download', 12) + 'Importer dans Ollama</button>';
+    }
+    if (drawer) html += '<button class="btn" data-act="open-model-modules" data-tag="' + esc(row.name) + '">' + ic('layers', 13) + 'Modules compatibles</button>';
+    html += '<button class="btn icon sm ghost-red" data-act="del-local-model" data-id="' + esc(row.local.id) + '" aria-label="Retirer de la liste" title="Retirer de la liste">' + ic('trash', 13) + '</button>';
+    return html;
+  }
   const blocked = row.adv && row.adv.mode === 'trop_grand' ? 'Ce modèle est trop grand pour ta machine.'
     : row.adv && !row.adv.disk_ok ? 'Il n’y a pas assez de place libre sur le disque.' : '';
   const engineOk = S.server.engine.running;
@@ -134,7 +166,9 @@ function rowActions(row, drawer) {
 }
 function rowChips(row) {
   let html = '<span class="chip">' + esc(row.fam.name) + '</span>';
+  if (row.local) html += '<span class="chip lib">' + esc(row.local.library) + '</span>';
   if (row.pick) html += '<span class="chip pick">' + esc(row.pick) + '</span>';
+  if (row.local && !row.local.exists) html += '<span class="chip err">Fichier déplacé</span>';
   if (row.adv) {
     if (row.adv.mode === 'trop_grand') html += '<span class="chip err">Trop grand</span>';
     else if (!row.inst && !row.adv.disk_ok) html += '<span class="chip err">Disque insuffisant</span>';
@@ -171,8 +205,8 @@ function visibleRows() {
   const q = S.mSearch.trim().toLowerCase();
   if (q) list = list.filter((r) => r.name.toLowerCase().includes(q) || r.tag.toLowerCase().includes(q) || r.fam.name.toLowerCase().includes(q));
   const filter = isExternal() ? 'all' : S.mFilter;
-  if (filter === 'installed') list = list.filter((r) => r.inst && !isPulling(r));
-  if (filter === 'available') list = list.filter((r) => !r.inst && !isPulling(r));
+  if (filter === 'installed') list = list.filter((r) => (r.inst || r.local) && !isPulling(r));
+  if (filter === 'available') list = list.filter((r) => !r.inst && !r.local && !isPulling(r));
   if (filter === 'downloading') list = list.filter(isPulling);
   if (S.mSort === 'score') list.sort((a, b) => b.rank - a.rank || a.size - b.size);
   if (S.mSort === 'size-asc') list.sort((a, b) => a.size - b.size);
@@ -185,6 +219,8 @@ function modelsSignature(list) {
   return JSON.stringify([
     S.mFilter, S.mSort, S.mSearch, activeModelTag(), srv.engine.running, srv.engine.kind, srv.engine_test.running,
     srv.eval_job.running, srv.eval_job.model, srv.chat_busy, !!srv.advice,
+    srv.local_import && srv.local_import.running,
+    (srv.local_models || []).map((m) => [m.id, m.ollama_tag, m.exists]),
     list.map((r) => [r.tag, r.pick, !!r.inst, r.measured, r.est, r.pull ? [r.pull.done, r.pull.error, r.pull.total > 0] : 0, r.inst ? [r.inst.tools, r.inst.vision] : 0]),
   ]);
 }
@@ -211,8 +247,19 @@ function renderModels(force) {
       + (S.server.advice && !isExternal() ? ' · sélection vérifiée le ' + fmtDate(S.server.catalog_date) : '');
   }
   renderStorage();
+  renderLocalImportProgress();
   updatePullsInPlace();
   renderDrawerIfOpen();
+}
+function renderLocalImportProgress() {
+  const job = S.server && S.server.local_import;
+  const card = $('#localImportCard');
+  if (!card) return;
+  card.hidden = !(job && job.running);
+  if (job && job.running) {
+    $('#localImportTitle').textContent = 'Import dans Ollama : ' + job.name;
+    $('#localImportStep').textContent = job.step || 'En cours…';
+  }
 }
 function fmtDate(iso) {
   const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -386,6 +433,9 @@ function renderDrawer() {
     body += '<p class="d-desc">Téléchargement en cours : <b id="drawerDlPct" style="color:var(--cyan)">' + esc(pullLabel(row.pull)) + '</b></p>'
       + '<div class="bench-bar"><div class="bench-fill" id="drawerDlFill" style="width:' + pullPercent(row.pull) + '%;background:var(--cyan)"></div></div>';
   }
+  if (row.inst && !row.local) {
+    body += '<div style="margin-top:14px"><button class="btn sm" data-act="open-model-modules" data-tag="' + esc(row.tag) + '">' + ic('layers', 13) + 'Modules & LoRA compatibles</button></div>';
+  }
   $('#drawerBody').innerHTML = body;
   $('#drawerFoot').innerHTML = rowActions(row, true).replace(/ sm"/g, '"');
   const fills = $$('#drawerBody .bench-fill[data-w]');
@@ -441,4 +491,113 @@ async function runBenchmark() {
     toast('info', 'Benchmark lancé…');
     await refreshState();
   }
+}
+
+/* ---------- Import de modèle local (.gguf / .basalt) ---------- */
+let pickedLocalInfo = null;
+let scannedLocalList = [];
+
+function showLocalPreview(info) {
+  pickedLocalInfo = info;
+  $('#localModelPreview').hidden = !info;
+  $('#locImportConfirm').disabled = !info;
+  if (!info) return;
+  $('#locPrevPath').textContent = info.path;
+  $('#locPrevLib').textContent = info.library + (info.architecture ? ' (' + info.architecture + ')' : '');
+  $('#locPrevFam').textContent = info.family;
+  $('#locPrevSize').textContent = fmtGo(info.size_gb);
+  $('#locImportName').value = info.format === 'gguf' ? info.suggested_tag : info.name;
+  const isGguf = info.format === 'gguf';
+  $('#locOllamaOpt').hidden = !isGguf;
+  $('#locImportOllama').checked = isGguf && S.server && S.server.engine.kind === 'ollama';
+  $('#locBasaltHint').hidden = isGguf;
+}
+
+function openLocalImportModal() {
+  showLocalPreview(null);
+  $('#localScanList').hidden = true;
+  $('#localScanList').innerHTML = '';
+  const w = $('#localImportModal');
+  w.classList.add('open');
+  w.setAttribute('aria-hidden', 'false');
+}
+
+function closeLocalImportModal() {
+  const w = $('#localImportModal');
+  w.classList.remove('open');
+  w.setAttribute('aria-hidden', 'true');
+}
+
+async function pickLocalModelFile() {
+  const res = await act('localModelPick', {});
+  if (!res || res.cancelled) return;
+  showLocalPreview(res.info);
+}
+
+async function scanLocalModelsOnDisk() {
+  const res = await act('localModelScan', {});
+  if (!res) return;
+  scannedLocalList = res.found || [];
+  const box = $('#localScanList');
+  box.hidden = false;
+  if (!scannedLocalList.length) {
+    box.innerHTML = '<div style="padding:8px;font-size:12px;color:var(--tx3)">Aucun fichier .gguf ou .basalt trouvé dans Téléchargements, Documents, ~/.cache/huggingface ou ~/.lmstudio. Utilise « Parcourir sur ma machine… ».</div>';
+    return;
+  }
+  box.innerHTML = scannedLocalList.map((m, idx) => '<div class="scan-item"><div><b>' + esc(m.name) + ' <span class="chip lib">' + esc(m.library) + '</span> <span class="chip">' + fmtGo(m.size_gb) + '</span></b>'
+    + '<span>' + esc(m.path) + '</span></div>'
+    + '<button class="btn sm acc" data-act="select-scanned-model" data-idx="' + idx + '">Choisir</button></div>').join('');
+}
+
+function selectScannedModel(idx) {
+  const info = scannedLocalList[idx];
+  if (info) showLocalPreview(info);
+}
+
+async function confirmLocalImport() {
+  if (!pickedLocalInfo) return;
+  const name = $('#locImportName').value.trim() || pickedLocalInfo.name;
+  const importToOllama = pickedLocalInfo.format === 'gguf' && $('#locImportOllama').checked;
+  const res = await act('localModelImport', { path: pickedLocalInfo.path, name, importToOllama });
+  if (res === undefined) return;
+  closeLocalImportModal();
+  if (res.immediate) {
+    toast('ok', '<b>' + esc(res.entry.name) + '</b> ajouté à ta bibliothèque.');
+    sfx('done');
+  } else {
+    S.localImportWatch = true;
+    toast('info', 'Import dans Ollama lancé pour <b>' + esc(res.tag) + '</b>…');
+    sfx('toggle');
+  }
+  await refreshState();
+}
+
+async function importLocalEntryToOllama(id) {
+  const entry = (S.server.local_models || []).find((m) => m.id === id);
+  if (!entry) return;
+  const res = await act('localModelImport', { path: entry.path, name: entry.name, importToOllama: true });
+  if (res !== undefined && !res.immediate) {
+    S.localImportWatch = true;
+    toast('info', 'Import dans Ollama lancé pour <b>' + esc(res.tag) + '</b>…');
+    await refreshState();
+  }
+}
+
+async function useBasaltLocalModel(id) {
+  const res = await act('localModelUseBasalt', { id });
+  if (!res) return;
+  sfx('ok');
+  toast('ok', 'Basalt configuré pour <b>' + esc(res.entry.name) + '</b> (Serveur OpenAI).');
+  await refreshState();
+}
+
+function removeLocalModelEntry(id) {
+  const entry = (S.server.local_models || []).find((m) => m.id === id);
+  if (!entry) return;
+  openConfirm('Retirer ce modèle de la liste ?', entry.name + ' sera retiré de la liste ELY. Le fichier sur ton disque reste intact.', 'Retirer', async () => {
+    if (await act('localModelRemove', { id }) !== undefined) {
+      toast('info', 'Modèle retiré de la liste.');
+      await refreshState();
+    }
+  });
 }

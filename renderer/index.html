@@ -41,7 +41,8 @@
   <nav class="nav" aria-label="Navigation">
     <button class="nav-btn in" style="--d:.06s" data-page="machine"><span class="num">1</span><span class="ic" data-ic="cpu"></span><span class="lbl">Ma machine</span></button>
     <button class="nav-btn in" style="--d:.1s" data-page="models"><span class="num">2</span><span class="ic" data-ic="box"></span><span class="lbl">Modèles</span></button>
-    <button class="nav-btn in" style="--d:.14s" data-page="agent"><span class="num">3</span><span class="ic" data-ic="chat"></span><span class="lbl">Agent</span><span class="nav-badge" id="navBadge">1</span></button>
+    <button class="nav-btn in" style="--d:.12s" data-page="modules"><span class="num">3</span><span class="ic" data-ic="layers"></span><span class="lbl">Modules</span></button>
+    <button class="nav-btn in" style="--d:.14s" data-page="agent"><span class="num">4</span><span class="ic" data-ic="chat"></span><span class="lbl">Agent</span><span class="nav-badge" id="navBadge">1</span></button>
     <div class="nav-sep in" style="--d:.18s"></div>
     <button class="nav-btn in" style="--d:.2s" data-page="settings"><span class="num">·</span><span class="ic" data-ic="sliders"></span><span class="lbl">Réglages</span></button>
   </nav>
@@ -64,7 +65,7 @@
   <!-- ==== AGENT ==== -->
   <section class="page" id="page-agent" aria-label="Agent">
     <header class="pagehead reveal" style="--d:.02s">
-      <div><div class="kicker">03 — Atelier</div><h1>Agent</h1></div>
+      <div><div class="kicker">04 — Atelier</div><h1>Agent</h1></div>
       <div class="head-controls">
         <div class="field">
           <label for="modelSelect">Modèle</label>
@@ -176,10 +177,19 @@
   <section class="page" id="page-models" aria-label="Modèles">
     <header class="pagehead reveal" style="--d:.02s">
       <div><div class="kicker">02 — Bibliothèque</div><h1>Modèles</h1></div>
-      <div class="storage" id="storageBox"><span class="ic" data-ic="drive" style="color:var(--tx3)"></span><span class="bar"><i id="storageFill" style="width:0%"></i></span><span id="storageText">—</span></div>
+      <div class="head-controls">
+        <button class="btn acc" data-act="open-local-import"><span class="ic" data-ic="folder"></span>Ajouter un modèle local</button>
+        <div class="storage" id="storageBox"><span class="ic" data-ic="drive" style="color:var(--tx3)"></span><span class="bar"><i id="storageFill" style="width:0%"></i></span><span id="storageText">—</span></div>
+      </div>
     </header>
     <div class="page-body">
       <div id="bannerModels"></div>
+      <div class="card import-prog-card" id="localImportCard" hidden>
+        <div class="bench-main">
+          <div class="bench-txt"><b id="localImportTitle">Import du modèle…</b><span id="localImportStep">—</span></div>
+          <button class="btn sm" data-act="cancel-local-import" id="localImportCancel"><span class="ic" data-ic="x"></span>Annuler</button>
+        </div>
+      </div>
       <div class="card bench-card reveal" style="--d:.04s" id="benchCard">
         <div class="bench-main">
           <div class="bench-txt"><b id="benchTitle">Évalue ta machine</b><span id="benchSub">—</span></div>
@@ -202,6 +212,35 @@
       </div>
       <div style="font-family:var(--fm);font-size:11px;color:var(--tx3)" class="reveal" id="modelsCount"></div>
       <div class="model-list reveal" style="--d:.1s" id="modelList"></div>
+    </div>
+  </section>
+
+  <!-- ==== MODULES ==== -->
+  <section class="page" id="page-modules" aria-label="Modules">
+    <header class="pagehead reveal" style="--d:.02s">
+      <div><div class="kicker">03 — Améliorations</div><h1>Modules</h1></div>
+      <div class="head-controls">
+        <div class="field">
+          <label for="modTargetSelect">Modèle ciblé</label>
+          <span class="selectwrap"><select id="modTargetSelect"></select><span class="ic" data-ic="chevd"></span></span>
+        </div>
+        <button class="btn sm" data-act="mod-refresh" title="Actualiser"><span class="ic" data-ic="refresh"></span>Actualiser</button>
+      </div>
+    </header>
+    <div class="page-body">
+      <div class="card mod-target-card reveal" style="--d:.04s" id="modTargetSummary"></div>
+      <div class="mod-tabs reveal" style="--d:.06s">
+        <div class="seg" role="tablist" aria-label="Catégorie de modules">
+          <button class="active" data-act="mod-tab" data-tab="capability" role="tab">Capacités pour Bunny</button>
+          <button data-act="mod-tab" data-tab="lora" role="tab">Adaptateurs LoRA (par modèle)</button>
+        </div>
+        <div class="mod-lora-actions" id="modLoraActions" hidden>
+          <button class="btn sm acc" data-act="lora-pick-gguf"><span class="ic" data-ic="plus"></span>Ajouter un LoRA (.gguf)</button>
+          <button class="btn sm" data-act="lora-pick-peft"><span class="ic" data-ic="folder"></span>Ajouter un dossier PEFT</button>
+        </div>
+      </div>
+      <p class="mod-kind-hint" id="modKindHint"></p>
+      <div class="model-list reveal" style="--d:.1s" id="modList"></div>
     </div>
   </section>
 
@@ -256,16 +295,12 @@
                   <span class="selectwrap"><select id="cmp_voice_name" data-cmp="voice_name" aria-label="Voix de l’ordinateur"></select><span class="ic" data-ic="chevd"></span></span></div>
               </div>
               <div data-engine="piper">
-              <div class="set-row"><div class="sl"><b>Programme Piper</b><span>piper.exe (Windows) ou piper</span><span class="file-name" id="cmp_piper_path">Aucun</span></div>
-                <div class="btn-pair"><button class="btn sm" data-bunny-pick="piper_path"><span class="ic" data-ic="folder"></span>Choisir</button><button class="btn sm" data-bunny-clear="piper_path" aria-label="Programme Piper : retirer" title="Retirer"><span class="ic" data-ic="x"></span></button></div></div>
-              <div class="set-row"><div class="sl"><b>Voix (.onnx)</b><span>Le fichier .onnx.json doit être à côté</span><span class="file-name" id="cmp_piper_voice">Aucun</span></div>
+              <div class="set-row"><div class="sl"><b>Voix Piper intégrée</b><span>3 voix françaises incluses dans ELY, prêtes sans téléchargement</span></div>
+                <span class="selectwrap"><select id="cmp_piper_preset" data-cmp="piper_preset" aria-label="Voix Piper"></select><span class="ic" data-ic="chevd"></span></span></div>
+              <div class="set-row" id="cmpPiperCustomRow" hidden><div class="sl"><b>Voix personnalisée (.onnx)</b><span>Le fichier .onnx.json doit être à côté</span><span class="file-name" id="cmp_piper_voice">Aucun</span></div>
                 <div class="btn-pair"><button class="btn sm" data-bunny-pick="piper_voice"><span class="ic" data-ic="folder"></span>Choisir</button><button class="btn sm" data-bunny-clear="piper_voice" aria-label="Voix (.onnx) : retirer" title="Retirer"><span class="ic" data-ic="x"></span></button></div></div>
-                <details class="help"><summary>Installer Piper et une voix française</summary>
-                  <p>Avec Python installé, dans un terminal :</p>
-                  <pre>pip install piper-tts
-python -m piper_tts.download_voices fr_FR-siwis-medium</pre>
-                  <p>Choisis ensuite le programme <code>piper</code> (dossier <code>Scripts</code> de Python sous Windows) et le fichier <code>.onnx</code> téléchargé. La voix fonctionne ensuite sans Internet.</p>
-                </details>
+              <div class="set-row"><div class="sl"><b>Programme Piper</b><span>Intégré / détecté automatiquement, ou choisis un autre piper.exe</span><span class="file-name" id="cmp_piper_path">Détection…</span></div>
+                <div class="btn-pair"><button class="btn sm" data-bunny-pick="piper_path"><span class="ic" data-ic="folder"></span>Choisir</button><button class="btn sm" data-bunny-clear="piper_path" aria-label="Programme Piper : retirer" title="Retirer"><span class="ic" data-ic="x"></span></button></div></div>
               </div>
               <div data-engine="server">
                 <div class="set-row col"><div class="sl"><b>Adresse du serveur de voix</b><span>Un serveur compatible « OpenAI /v1/audio/speech » sur ta machine ou ton réseau local (Chatterbox, LocalAI, openedai-speech…). C’est par là que passent les voix clonées.</span></div>
@@ -434,6 +469,54 @@ python -m piper_tts.download_voices fr_FR-siwis-medium</pre>
   </div>
 </div>
 
+<div class="modal-wrap" id="localImportModal" aria-hidden="true">
+  <div class="scrim" data-act="close-local-import"></div>
+  <div class="modal modal-wide" role="dialog" aria-modal="true" aria-label="Ajouter un modèle déjà téléchargé">
+    <h3><span class="ic" data-ic="folder" style="color:var(--acc)"></span><span>Ajouter un modèle déjà téléchargé</span></h3>
+    <p>Sélectionne un fichier <code>.gguf</code> ou <code>.basalt</code> présent sur ta machine, ou lance une recherche dans tes dossiers courants.</p>
+    <div class="presets" style="margin-top:14px">
+      <button class="btn acc sm" data-act="pick-local-model"><span class="ic" data-ic="folder"></span>Parcourir sur ma machine…</button>
+      <button class="btn sm" data-act="scan-local-models"><span class="ic" data-ic="search"></span>Chercher automatiquement</button>
+    </div>
+    <div id="localScanList" class="scan-list" hidden></div>
+    <div id="localModelPreview" class="local-preview" hidden>
+      <div class="kv"><span class="k">Fichier</span><span class="v" id="locPrevPath" style="overflow-wrap:anywhere"></span></div>
+      <div class="kv"><span class="k">Format / Librairie</span><span class="v" id="locPrevLib"></span></div>
+      <div class="kv"><span class="k">Famille détectée</span><span class="v" id="locPrevFam"></span></div>
+      <div class="kv"><span class="k">Taille</span><span class="v" id="locPrevSize"></span></div>
+      <div class="set-row col" style="padding:10px 0 0;border-top:1px solid var(--line);margin-top:6px">
+        <div class="sl"><b>Nom dans ELY</b><span>Tag Ollama ou identifiant local</span></div>
+        <input class="txt-input" id="locImportName" maxlength="80" spellcheck="false" autocomplete="off">
+      </div>
+      <label class="loc-opt" id="locOllamaOpt">
+        <input type="checkbox" id="locImportOllama" checked>
+        <span>Importer dans Ollama (<code>ollama create</code>) pour l’exécuter et le tester /100 dans ELY</span>
+      </label>
+      <p class="set-desc" id="locBasaltHint" hidden>Les fichiers <code>.basalt</code> seront ajoutés à ta bibliothèque locale et prêts pour ton serveur Basalt (mode Serveur OpenAI).</p>
+    </div>
+    <div class="btns">
+      <button class="btn" data-act="close-local-import">Fermer</button>
+      <button class="btn acc" id="locImportConfirm" data-act="confirm-local-import" disabled><span class="ic" data-ic="check"></span>Ajouter ce modèle</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-wrap" id="loraApplyModal" aria-hidden="true">
+  <div class="scrim" data-act="close-lora-apply"></div>
+  <div class="modal" role="dialog" aria-modal="true" aria-label="Appliquer un adaptateur LoRA dans Ollama">
+    <h3><span class="ic" data-ic="layers" style="color:var(--acc)"></span><span>Appliquer ce LoRA dans Ollama</span></h3>
+    <p id="loraApplyDesc"></p>
+    <div class="set-row col" style="padding:10px 0 0;margin-top:8px">
+      <div class="sl"><b>Nom de la nouvelle variante</b><span>Le modèle d’origine n’est pas modifié</span></div>
+      <input class="txt-input" id="loraApplyTag" maxlength="80" spellcheck="false" autocomplete="off">
+    </div>
+    <div class="btns">
+      <button class="btn" data-act="close-lora-apply">Annuler</button>
+      <button class="btn acc" data-act="confirm-lora-apply"><span class="ic" data-ic="check"></span>Créer la variante</button>
+    </div>
+  </div>
+</div>
+
 <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 <script src="common.js"></script>
 <script src="bunny-art.js"></script>
@@ -441,6 +524,7 @@ python -m piper_tts.download_voices fr_FR-siwis-medium</pre>
 <script src="companion-voice.js"></script>
 <script src="chat.js"></script>
 <script src="models.js"></script>
+<script src="modules.js"></script>
 <script src="machine.js"></script>
 <script src="settings.js"></script>
 <script src="companion-settings.js"></script>

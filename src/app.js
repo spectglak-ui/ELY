@@ -15,7 +15,10 @@ const { OpenAICompat, normalizeUrl, checkModel } = require('./engine-openai');
 const evaluate = require('./evaluate');
 const extensions = require('./extensions');
 const hardware = require('./hardware');
+const localModels = require('./local-models');
+const modules = require('./modules');
 const { Monitor } = require('./monitor');
+const pythonEnv = require('./python-env');
 const recommend = require('./recommend');
 const tools = require('./tools');
 const voice = require('./voice');
@@ -64,6 +67,9 @@ class App {
     this.engineTest = { running: false, done: false, steps: [], error: '' };
     this.engineTestController = null;
     this.pulls = new Map();
+    this.moduleJobs = new Map();
+    this.localImportJob = { running: false, done: false, name: '', step: '', error: '' };
+    this.localImportController = null;
     this.capabilityCache = new Map();
     this.agent = new Agent(this.engine);
     this.web = new web.Web(() => this.settings, webOptions);
@@ -117,7 +123,10 @@ class App {
   }
 
   busy() {
-    return !!this.chat || this.benchJob.running || this.evalJob.running || this.engineTest.running || [...this.pulls.values()].some((p) => !p.done);
+    return !!this.chat || this.benchJob.running || this.evalJob.running || this.engineTest.running
+      || this.localImportJob.running
+      || [...this.pulls.values()].some((p) => !p.done)
+      || [...this.moduleJobs.values()].some((j) => !j.done);
   }
 
   // ---------------------------------------------------------------- modèles
@@ -436,9 +445,13 @@ class App {
     }
     const pulls = {};
     for (const [tag, p] of this.pulls) pulls[tag] = { status: p.status, completed: p.completed, total: p.total, done: p.done, error: p.error };
+    const moduleJobs = this.moduleJobsSnapshot();
     return {
       version: pkg.version,
       engine, hardware: hw, bench: this.bench, benchmarked: !!this.bench, advice, installed, pulls,
+      local_models: localModels.withAvailability(),
+      local_import: this.localImportJob,
+      module_jobs: moduleJobs,
       bench_job: this.benchJob, eval_job: this.evalJob,
       settings: this.publicSettings(), chat_busy: !!this.chat, engine_test: this.engineTest,
       catalog_date: recommend.loadCatalog().checked,
@@ -878,7 +891,9 @@ class App {
     const chosen = await this.host.chooseFile(key, this.companion[key]);
     if (chosen) {
       const previous = this.companion;
-      this.companion = { ...previous, [key]: chosen };
+      const patch = { [key]: chosen };
+      if (key === 'piper_voice') patch.piper_preset = 'custom';
+      this.companion = { ...previous, ...patch };
       this.saveCompanion(previous);
     }
     return this.companionView();
@@ -898,6 +913,215 @@ class App {
     for (const controller of this.voiceJobs) controller.abort();
   }
 
+  // ---------------------------------------------------------------- modèles locaux (.gguf / .basalt) & modules d'amélioration
+  moduleJobsSnapshot() {
+    const out = {};
+    for (const [id, j] of this.moduleJobs) out[id] = { status: j.status, done: j.done, error: j.error };
+    return out;
+  }
+
+  async pickLocalModel() {
+    if (!this.host.chooseLocalModel) throw new EngineError('Choix de fichier indisponible.');
+    const chosen = await this.host.chooseLocalModel();
+    if (!chosen) return { cancelled: true };
+    return { cancelled: false, info: localModels.inspectModelFile(chosen) };
+  }
+
+  inspectLocalModelPath(filePath) {
+    return { info: localModels.inspectModelFile(filePath) };
+  }
+
+  scanLocalModels() {
+    return { found: localModels.scanMachine() };
+  }
+
+  importLocalModel({ path: filePath, name, importToOllama = true } = {}) {
+    const info = localModels.inspectModelFile(filePath);
+    if (info.is_adapter) throw new EngineError('Ce fichier GGUF est un adaptateur LoRA : ajoute-le depuis l\u2019onglet Modules → Adaptateurs LoRA.');
+    const wantOllama = info.format === 'gguf' && importToOllama !== false;
+    if (!wantOllama) {
+      const entry = localModels.addEntry({ filePath: info.path, name: name || info.name });
+      return { immediate: true, entry };
+    }
+    if (this.engine.kind !== 'ollama') throw new EngineError('Passe le moteur sur Ollama pour importer un .gguf dans Ollama.');
+    if (this.localImportJob.running) throw new EngineError('Un import de modèle est déjà en cours.');
+    const tag = localModels.sanitizeTag(name || info.suggested_tag);
+    checkName(tag);
+    const controller = new AbortController();
+    this.localImportController = controller;
+    this.localImportJob = { running: true, done: false, name: tag, step: 'Préparation du fichier…', error: '' };
+    (async () => {
+      try {
+        await this.engine.createFromModelfile(tag, [`FROM "${info.path}"`], {
+          signal: controller.signal,
+          onProgress: (line) => { this.localImportJob.step = line; },
+        });
+        localModels.addEntry({ filePath: info.path, name: name || info.name, ollamaTag: tag });
+        this.capabilityCache.delete(tag);
+        if (!this.settings.model) this.updateSettings({ model: tag });
+        this.localImportJob.step = 'Import terminé.';
+      } catch (err) {
+        this.localImportJob.error = controller.signal.aborted ? 'Import annulé.' : err.message;
+      } finally {
+        this.localImportJob.running = false;
+        this.localImportJob.done = true;
+        this.localImportController = null;
+      }
+    })();
+    return { immediate: false, tag };
+  }
+
+  cancelLocalImport() {
+    if (this.localImportController) this.localImportController.abort();
+  }
+
+  removeLocalModel(id) {
+    return { local_models: localModels.removeEntry(id) };
+  }
+
+  useBasaltModel(id) {
+    const entry = localModels.load().find((m) => m.id === id);
+    if (!entry) throw new EngineError('Modèle local introuvable.');
+    const url = this.settings.engine_url || 'http://127.0.0.1:8080';
+    this.updateSettings({ engine: 'openai', engine_url: url, engine_model: entry.name });
+    return { settings: this.publicSettings(), entry };
+  }
+
+  async resolveTargetModel(modelName) {
+    const wanted = modelName || this.settings.model;
+    const local = localModels.load().find((m) => m.name === wanted || m.ollama_tag === wanted || m.id === wanted);
+    let installed = null;
+    try {
+      if (await this.engine.version()) {
+        const list = await this.engine.installedModels();
+        installed = list.find((m) => m.name === wanted) || (!local && list[0]) || null;
+      }
+    } catch { /* moteur arrêté */ }
+    if (installed) {
+      let caps = [];
+      try { caps = await this.capabilities(installed.name, installed.digest); } catch { /* ignoré */ }
+      return {
+        name: installed.name,
+        size_gb: installed.size_gb || (local ? local.size_gb : 0),
+        format: local ? local.format : (this.engine.kind === 'openai' ? 'openai' : 'ollama'),
+        family: local ? local.family : localModels.inferFamily(installed.name),
+        tools: caps.includes('tools'),
+        thinking: caps.includes('thinking'),
+        vision: caps.includes('vision'),
+      };
+    }
+    if (local) {
+      return {
+        name: local.name,
+        size_gb: local.size_gb,
+        format: local.format,
+        family: local.family,
+        tools: true,
+        vision: false,
+      };
+    }
+    return wanted ? { name: wanted, family: localModels.inferFamily(wanted), format: 'ollama', tools: true, vision: false } : null;
+  }
+
+  async modulesView(modelName) {
+    const targetModel = await this.resolveTargetModel(modelName);
+    const hw = this.hardware || this.detected;
+    return modules.view({ targetModel, hardware: hw, jobs: this.moduleJobsSnapshot() });
+  }
+
+  moduleInstall(id) {
+    const mod = modules.loadCatalog().find((m) => m.id === id && m.kind === 'capability');
+    if (!mod) throw new EngineError('Module introuvable.');
+    if (mod.runtime === 'node') {
+      modules.setEnabled(id, true);
+      return { immediate: true };
+    }
+    const current = this.moduleJobs.get(id);
+    if (current && !current.done) return { immediate: false };
+    const controller = new AbortController();
+    const job = { status: 'Préparation…', done: false, error: '', controller };
+    this.moduleJobs.set(id, job);
+    (async () => {
+      try {
+        await pythonEnv.installPackages(mod.pip_packages, {
+          signal: controller.signal,
+          onProgress: (line) => { job.status = line; },
+        });
+        if (mod.tool_name) modules.setEnabled(id, true);
+        job.status = 'Installé';
+      } catch (err) {
+        job.error = controller.signal.aborted ? 'Installation annulée.' : err.message;
+      } finally {
+        job.done = true;
+      }
+    })();
+    return { immediate: false };
+  }
+
+  moduleCancel(id) {
+    const job = this.moduleJobs.get(id);
+    if (job && !job.done) job.controller.abort();
+  }
+
+  moduleToggle(id, enabled) {
+    modules.setEnabled(id, !!enabled);
+    return { ok: true };
+  }
+
+  async moduleUninstall(id) {
+    const mod = modules.loadCatalog().find((m) => m.id === id && m.kind === 'capability');
+    if (!mod) throw new EngineError('Module introuvable.');
+    modules.setEnabled(id, false);
+    if (mod.runtime === 'python' && mod.pip_packages && mod.pip_packages.length) {
+      await pythonEnv.uninstallPackages(mod.pip_packages);
+    }
+    return { ok: true };
+  }
+
+  async pickLocalLora({ folder = false, name = '' } = {}) {
+    if (!this.host.chooseLora) throw new EngineError('Sélection indisponible.');
+    const chosen = await this.host.chooseLora({ folder: !!folder });
+    if (!chosen) return { cancelled: true };
+    const entry = modules.addLocalLora(chosen, name);
+    return { cancelled: false, entry };
+  }
+
+  removeLocalLora(id) {
+    modules.removeLocalLora(id);
+    return { ok: true };
+  }
+
+  applyLoraToOllama({ loraId, baseModel, newTag } = {}) {
+    if (this.engine.kind !== 'ollama') throw new EngineError('Passe le moteur sur Ollama pour appliquer un LoRA.');
+    const lora = modules.loadState().custom_loras.find((l) => l.id === loraId);
+    if (!lora) throw new EngineError('Adaptateur LoRA introuvable.');
+    if (lora.format !== 'gguf') throw new EngineError('Ollama applique uniquement les adaptateurs LoRA au format .gguf.');
+    if (!baseModel) throw new EngineError('Choisis d\u2019abord le modèle de base.');
+    const tag = localModels.sanitizeTag(newTag || `${baseModel.replace(/:/g, '-')}-${lora.name}`);
+    checkName(tag);
+    if (this.localImportJob.running) throw new EngineError('Un import ou assemblage est déjà en cours.');
+    const controller = new AbortController();
+    this.localImportController = controller;
+    this.localImportJob = { running: true, done: false, name: tag, step: 'Application de l\u2019adaptateur LoRA…', error: '' };
+    (async () => {
+      try {
+        await this.engine.createFromModelfile(tag, [`FROM ${baseModel}`, `ADAPTER "${lora.path}"`], {
+          signal: controller.signal,
+          onProgress: (line) => { this.localImportJob.step = line; },
+        });
+        this.capabilityCache.delete(tag);
+        this.localImportJob.step = 'Variante LoRA créée.';
+      } catch (err) {
+        this.localImportJob.error = controller.signal.aborted ? 'Annulé.' : err.message;
+      } finally {
+        this.localImportJob.running = false;
+        this.localImportJob.done = true;
+        this.localImportController = null;
+      }
+    })();
+    return { tag };
+  }
+
   /** Arrêt propre à la fermeture de la fenêtre. */
   async shutdown() {
     this.stopSpeaking();
@@ -905,7 +1129,9 @@ class App {
     this.jobs.stopAll();
     this.cancelEvaluation();
     this.cancelEngineTest();
+    this.cancelLocalImport();
     for (const tag of this.pulls.keys()) this.cancelPull(tag);
+    for (const id of this.moduleJobs.keys()) this.moduleCancel(id);
     await this.ollama.stop();
     await this.engine.stop();
   }
@@ -929,6 +1155,21 @@ class App {
       pull: ({ tag }) => this.startPull(tag),
       cancelPull: ({ tag }) => this.cancelPull(tag),
       deleteModel: ({ tag }) => this.deleteModel(tag),
+      localModelPick: () => this.pickLocalModel(),
+      localModelInspect: ({ path: filePath }) => this.inspectLocalModelPath(filePath),
+      localModelScan: () => this.scanLocalModels(),
+      localModelImport: (args) => this.importLocalModel(args),
+      localModelCancel: () => this.cancelLocalImport(),
+      localModelRemove: ({ id }) => this.removeLocalModel(id),
+      localModelUseBasalt: ({ id }) => this.useBasaltModel(id),
+      modulesView: ({ model }) => this.modulesView(model),
+      moduleInstall: ({ id }) => this.moduleInstall(id),
+      moduleCancel: ({ id }) => this.moduleCancel(id),
+      moduleToggle: ({ id, enabled }) => this.moduleToggle(id, enabled),
+      moduleUninstall: ({ id }) => this.moduleUninstall(id),
+      loraPick: ({ folder, name }) => this.pickLocalLora({ folder, name }),
+      loraRemove: ({ id }) => this.removeLocalLora(id),
+      loraApplyOllama: (args) => this.applyLoraToOllama(args),
       evaluate: ({ tag }) => this.startEvaluation(tag),
       cancelEvaluate: () => this.cancelEvaluation(),
       settings: (changes) => ({ settings: this.publicSettings(this.updateSettings(changes)) }),

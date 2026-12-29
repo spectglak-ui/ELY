@@ -16,13 +16,37 @@ function applyCompanion(look) {
   for (const field of $$('[data-cmp]')) {
     // Un champ en cours de saisie n'est pas écrasé.
     if (document.activeElement === field && field.tagName !== 'SELECT') continue;
+    if (field.dataset.cmp === 'piper_preset') continue;
     field.value = look[field.dataset.cmp];
   }
+  const presetSel = $('#cmp_piper_preset');
+  if (presetSel) {
+    const presets = look.piper_presets || [];
+    setHTML(presetSel, presets.map((p) => '<option value="' + esc(p.id) + '">' + esc(p.label) + '</option>').join(''));
+    presetSel.value = look.piper_preset || 'siwis';
+  }
+  const customRow = $('#cmpPiperCustomRow');
+  if (customRow) customRow.hidden = (look.piper_preset || 'siwis') !== 'custom';
   for (const key of ['voice_rate', 'voice_pitch', 'volume']) {
     $('#cmp_' + key + '_val').textContent = fmtDec(look[key], 2);
     paintRange($('#cmp_' + key));
   }
-  for (const key of ['piper_path', 'piper_voice', 'whisper_path', 'whisper_model']) {
+  const piperEl = $('#cmp_piper_path');
+  if (piperEl) {
+    const prog = look.piper_program || {};
+    if (look.piper_path) {
+      piperEl.textContent = prog.found ? look.piper_path : 'Fichier introuvable : ' + look.piper_path;
+      piperEl.classList.toggle('missing', !prog.found);
+    } else if (prog.found) {
+      const tag = prog.source === 'bundled' ? 'Intégré à ELY' : prog.source === 'venv' ? 'Installé dans ELY' : 'Détecté sur la machine';
+      piperEl.textContent = tag + ' (' + prog.path + ')';
+      piperEl.classList.remove('missing');
+    } else {
+      piperEl.textContent = 'Non détecté — installe piper-tts ou choisis piper.exe';
+      piperEl.classList.add('missing');
+    }
+  }
+  for (const key of ['piper_voice', 'whisper_path', 'whisper_model']) {
     const el = $('#cmp_' + key);
     const value = look[key];
     el.textContent = value ? (look.files[key] ? value : 'Fichier introuvable : ' + value) : 'Aucun';

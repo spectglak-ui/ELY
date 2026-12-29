@@ -175,6 +175,14 @@ const TOOLS = {
   system_info: ['Lire les infos de la machine', 'cpu'],
   current_time: ['Lire la date et l’heure', 'info'],
   use_skill: ['Charger une compétence', 'sparkles'],
+  recherche_semantique: ['Recherche TF-IDF', 'search'],
+  memoire_rag: ['Mémoire sémantique RAG', 'layers'],
+  lire_image_ocr: ['Lecture OCR d’image', 'eye'],
+  analyser_texte_nlp: ['Analyse NLP', 'activity'],
+  chercher_image_clip: ['Recherche visuelle CLIP', 'eye'],
+  regrouper_themes: ['Regroupement thématique', 'layers'],
+  generer_image: ['Générer une image', 'sparkles'],
+  analyser_audio: ['Analyser un fichier audio', 'volume'],
 };
 const toolMeta = (name) => TOOLS[name] || [name || 'Outil', 'terminal'];
 
@@ -222,7 +230,8 @@ const S = {
   thread: [], streaming: false, liveTps: 0, tokenTimes: [],
   numCtx: 8192, ctxUsed: 0, curModel: '',
   mFilter: 'all', mSort: 'score', mSearch: '',
-  pullTrack: {}, pullNotified: {}, pullWatch: {}, evalWatch: '', benchWatch: false,
+  modTab: 'capability', modTarget: '', modData: null,
+  pullTrack: {}, pullNotified: {}, pullWatch: {}, evalWatch: '', benchWatch: false, localImportWatch: false,
   drawerTag: null, drawerSig: '', modelsSig: '', settingsSig: '', modelChoiceSig: '',
   firstRun: false, stick: true, wsCount: 0, wsTruncated: false, streamStart: 0, engineBusy: '', uptime: null, loadedModel: '', hasGpu: false,
 };
@@ -231,14 +240,15 @@ function loadUi() {
   try {
     const saved = JSON.parse(localStorage.getItem(UI_KEY) || '{}');
     S.firstRun = !saved.page;
-    if (['agent', 'machine', 'models', 'settings'].includes(saved.page)) S.page = saved.page;
+    if (['agent', 'machine', 'models', 'modules', 'settings'].includes(saved.page)) S.page = saved.page;
     if (['all', 'installed', 'available', 'downloading'].includes(saved.mFilter)) S.mFilter = saved.mFilter;
     if (['score', 'size-asc', 'size-desc', 'name'].includes(saved.mSort)) S.mSort = saved.mSort;
+    if (['capability', 'lora'].includes(saved.modTab)) S.modTab = saved.modTab;
   } catch { /* stockage indisponible : valeurs par défaut */ }
 }
 function saveUi() {
   try {
-    localStorage.setItem(UI_KEY, JSON.stringify({ page: S.page, mFilter: S.mFilter, mSort: S.mSort }));
+    localStorage.setItem(UI_KEY, JSON.stringify({ page: S.page, mFilter: S.mFilter, mSort: S.mSort, modTab: S.modTab }));
   } catch { /* stockage indisponible */ }
 }
 const settings = () => (S.server && S.server.settings) || {

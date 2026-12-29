@@ -143,6 +143,59 @@ class Ollama {
     return this.stream('/api/pull', { model: checkName(name), stream: true }, { timeout: 6 * 3600 * 1000, signal });
   }
 
+  /** Crée un modèle Ollama à partir d'un Modelfile local (import GGUF ou modèle + ADAPTER LoRA). */
+  createFromModelfile(tag, lines, { signal, onProgress = () => {} } = {}) {
+    const cleanTag = checkName(tag);
+    const binary = this.findBinary();
+    if (!binary) return Promise.reject(new EngineError('Le programme Ollama est introuvable pour importer ce fichier.'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ely-modelfile-'));
+    const file = path.join(dir, 'Modelfile');
+    fs.writeFileSync(file, Array.isArray(lines) ? lines.join('\n') : String(lines), 'utf8');
+    return new Promise((resolve, reject) => {
+      const child = spawn(binary, ['create', cleanTag, '-f', file], {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, OLLAMA_HOST: this.base },
+      });
+      let lastLine = '';
+      let errors = '';
+      let done = false;
+      const finish = (err) => {
+        if (done) return;
+        done = true;
+        if (signal) signal.removeEventListener('abort', onAbort);
+        try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* nettoyé */ }
+        if (err) reject(err);
+        else resolve(cleanTag);
+      };
+      const onAbort = () => {
+        try { child.kill('SIGKILL'); } catch { /* arrêté */ }
+        finish(new EngineError('Import annulé.'));
+      };
+      if (signal) {
+        if (signal.aborted) return onAbort();
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      const handleChunk = (chunk, isErr) => {
+        const text = chunk.toString('utf8').replace(/\r/g, '\n');
+        for (const raw of text.split('\n')) {
+          const line = raw.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim();
+          if (!line) continue;
+          lastLine = line;
+          if (isErr) errors = (errors + '\n' + line).slice(-1500);
+          onProgress(line);
+        }
+      };
+      child.stdout.on('data', (c) => handleChunk(c, false));
+      child.stderr.on('data', (c) => handleChunk(c, true));
+      child.on('error', (err) => finish(new EngineError(`Import impossible : ${err.message}`)));
+      child.on('close', (code) => {
+        if (code === 0) return finish();
+        finish(new EngineError(lastLine || errors.trim().split('\n').pop() || `Import échoué (code ${code}).`));
+      });
+    });
+  }
+
   chatStream(payload, signal) {
     return this.stream('/api/chat', { ...payload, stream: true }, { signal });
   }

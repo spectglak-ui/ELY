@@ -78,6 +78,22 @@ function announce(prev, st) {
       sfx('done');
     }
   }
+  const imp = st.local_import;
+  if (((prev.local_import && prev.local_import.running) || S.localImportWatch) && imp && !imp.running && imp.done) {
+    S.localImportWatch = false;
+    if (imp.error) toast(imp.error.includes('Annulé') ? 'info' : 'err', esc(imp.error));
+    else {
+      toast('ok', '<b>' + esc(imp.name) + '</b> importé dans Ollama.');
+      sfx('done');
+    }
+  }
+  for (const [id, j] of Object.entries(st.module_jobs || {})) {
+    const pj = (prev.module_jobs || {})[id];
+    if (pj && !pj.done && j.done) {
+      if (j.error) toast('err', esc(j.error));
+      else { toast('ok', 'Module installé et prêt.'); sfx('done'); }
+    }
+  }
 }
 function reconcileChat(st) {
   if (st.chat_busy && !S.streaming) {
@@ -143,6 +159,7 @@ function renderAll() {
     renderBench();
     renderModels(false);
   }
+  if (S.page === 'modules') refreshModules();
   updateStatus();
   updateWdHint();
   renderJobs(S.server.jobs);
@@ -167,6 +184,7 @@ function go(page) {
     renderBench();
     renderModels(true);
   }
+  if (page === 'modules') refreshModules();
   if (page === 'settings') {
     paintRange($('#setTemp'));
     refreshExtensions();
@@ -256,12 +274,37 @@ document.addEventListener('click', (e) => {
     case 'folder-remove': changeFolders('folderRemove', { path: el.dataset.path }); break;
     case 'shell': saveSettings({ shell: el.dataset.shell }).then(() => sfx('toggle')); break;
     case 'job-stop': act('jobStop', { id: +id }); break;
+    case 'open-local-import': openLocalImportModal(); break;
+    case 'close-local-import': closeLocalImportModal(); break;
+    case 'pick-local-model': pickLocalModelFile(); break;
+    case 'scan-local-models': scanLocalModelsOnDisk(); break;
+    case 'select-scanned-model': selectScannedModel(+el.dataset.idx); break;
+    case 'confirm-local-import': confirmLocalImport(); break;
+    case 'cancel-local-import': act('localModelCancel', {}).then(refreshState); break;
+    case 'import-local-ollama': importLocalEntryToOllama(id); break;
+    case 'use-basalt-local': useBasaltLocalModel(id); break;
+    case 'del-local-model': removeLocalModelEntry(id); break;
+    case 'open-model-modules': S.modTarget = tag; go('modules'); break;
+    case 'mod-tab': S.modTab = el.dataset.tab; saveUi(); renderModulesView(); sfx('toggle'); break;
+    case 'mod-refresh': refreshModules(); break;
+    case 'mod-install': installModule(id); break;
+    case 'mod-cancel': act('moduleCancel', { id }).then(refreshModules); break;
+    case 'mod-toggle': toggleModule(id, el.dataset.on === '1'); break;
+    case 'mod-uninstall': uninstallModule(id); break;
+    case 'lora-pick-gguf': pickLocalLora(false); break;
+    case 'lora-pick-peft': pickLocalLora(true); break;
+    case 'lora-del': removeLocalLoraItem(id); break;
+    case 'lora-open-apply': openLoraApplyModal(id); break;
+    case 'close-lora-apply': closeLoraApplyModal(); break;
+    case 'confirm-lora-apply': confirmLoraApply(); break;
     default: break;
   }
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if ($('#modalWrap').classList.contains('open')) closeModal(true);
+    else if ($('#localImportModal').classList.contains('open')) closeLocalImportModal();
+    else if ($('#loraApplyModal').classList.contains('open')) closeLoraApplyModal();
     else if ($('#drawerWrap').classList.contains('open')) closeDrawer();
     else closeSb();
     return;
@@ -271,8 +314,9 @@ document.addEventListener('keydown', (e) => {
   if (tagName === 'input' || tagName === 'textarea' || tagName === 'select') return;
   if (e.key === '1') go('machine');
   if (e.key === '2') go('models');
-  if (e.key === '3') go('agent');
-  if (e.key === '4') go('settings');
+  if (e.key === '3') go('modules');
+  if (e.key === '4') go('agent');
+  if (e.key === '5') go('settings');
   if (e.key === 'Enter') {
     const card = e.target.closest && e.target.closest('.model-card');
     if (card) openDrawer(card.dataset.tag);
@@ -299,6 +343,10 @@ function bindControls() {
   $('#modelSelect').addEventListener('change', (e) => {
     const tag = e.target.value;
     if (tag) useModel(tag);
+  });
+  $('#modTargetSelect').addEventListener('change', (e) => {
+    S.modTarget = e.target.value;
+    refreshModules();
   });
   $('#modelSearch').addEventListener('input', (e) => { S.mSearch = e.target.value; renderModels(true); });
   $('#modelSort').addEventListener('change', (e) => { S.mSort = e.target.value; saveUi(); renderModels(true); });
