@@ -33,6 +33,14 @@ function applySettings() {
   document.body.classList.toggle('no-anim', !s.animations);
   $('#swAnim').setAttribute('aria-checked', String(s.animations));
   $('#swThinkDef').setAttribute('aria-checked', String(s.think));
+  if ($('#swUniversalTools')) $('#swUniversalTools').setAttribute('aria-checked', String(s.universal_tools !== false));
+  const cmpSel = $('#setCompanionModel');
+  if (cmpSel && S.server) {
+    const list = installedList();
+    const html = '<option value="">Même modèle que l’atelier</option>' + list.map((m) => '<option value="' + esc(m.name) + '">' + esc(m.name) + '</option>').join('');
+    setHTML(cmpSel, html);
+    cmpSel.value = list.some((m) => m.name === s.companion_model) ? s.companion_model : '';
+  }
   $('#setPolicy').value = s.policy;
   $('#setCtx').value = String(s.num_ctx);
   const temp = $('#setTemp');
@@ -300,6 +308,22 @@ async function addSchedule() {
   toast('ok', 'Tâche planifiée ajoutée.');
   await refreshState();
   renderAgenda();
+}
+
+/* ---------- Mémoire persistante ---------- */
+async function refreshMemory() {
+  const res = await act('memoryGet', {}, { quiet: true });
+  const box = $('#memoryInput');
+  if (box && res && document.activeElement !== box) box.value = res.text || '';
+}
+async function saveMemoryText() {
+  const box = $('#memoryInput');
+  if (!box) return;
+  const res = await act('memorySet', { text: box.value });
+  if (!res) return;
+  box.value = res.text || '';
+  savedFlash();
+  toast('ok', 'Mémoire enregistrée.');
 }
 
 /* ---------- Politique d'autorisation ---------- */

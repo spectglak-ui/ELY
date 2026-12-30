@@ -10,6 +10,8 @@ const DEFAULTS = {
   think: false,          // réflexion approfondie
   usage: 'general',      // general | code | rapide
   model: '',             // modèle actif
+  companion_model: '',   // modèle dédié à Bunny sur le bureau (facultatif)
+  universal_tools: true, // mode ReAct de secours si le modèle n'a pas d'appels d'outils natifs
   temperature: 0.7,
   policy: 'ask',         // ask | auto (écritures sans demander) | all (tout sans demander)
   accent: 'lime',        // lime | carrot | violet | cyan

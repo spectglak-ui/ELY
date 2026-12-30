@@ -6,10 +6,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const config = require('./config');
+const { native } = require('./native');
 const pythonEnv = require('./python-env');
 
-const NAMES = ['capture_screen', 'mouse_control', 'keyboard_type', 'play_media'];
-const SENSITIVE = ['capture_screen', 'mouse_control', 'keyboard_type', 'play_media'];
+const NAMES = ['capture_screen', 'desktop_state', 'desktop_sequence', 'mouse_control', 'keyboard_type', 'play_media'];
+const SENSITIVE = ['capture_screen', 'desktop_sequence', 'mouse_control', 'keyboard_type', 'play_media'];
 
 const tool = (name, description, properties, required) => ({
   type: 'function',
@@ -18,9 +19,31 @@ const tool = (name, description, properties, required) => ({
 
 function definitions() {
   return [
-    tool('capture_screen', 'Prend une capture de l\u2019écran actuel de l\u2019utilisateur et l\u2019enregistre en PNG (avec lecture vision ou OCR si disponible). L\u2019utilisateur doit autoriser.',
+    tool('desktop_state', 'Donne l\u2019état instantané du bureau : titre de la fenêtre active, position du curseur (x, y) et taille de l\u2019écran.', {}, []),
+    tool('capture_screen', 'Prend une capture de l\u2019écran actuel (avec titre de fenêtre active, position souris et lecture vision ou OCR). L\u2019utilisateur peut devoir autoriser.',
       { reason: { type: 'string', description: 'Pourquoi observer l\u2019écran' } }, []),
-    tool('mouse_control', 'Déplace la souris à l\u2019écran ou effectue un clic / défilement en temps réel. L\u2019utilisateur doit autoriser.',
+    tool('desktop_sequence', 'Exécute une suite ordonnée d\u2019actions souris/clavier/attente en une seule validation (jusqu\u2019à 15 étapes), puis observe éventuellement l\u2019écran à la fin.',
+      {
+        steps: {
+          type: 'array',
+          description: 'Liste ordonnée d\u2019étapes : { action: "move"|"click"|"double_click"|"right_click"|"scroll"|"type"|"key"|"wait", x, y, delta, text, key, ms }',
+          items: {
+            type: 'object',
+            properties: {
+              action: { type: 'string', enum: ['move', 'click', 'double_click', 'right_click', 'scroll', 'type', 'key', 'wait'] },
+              x: { type: 'integer' },
+              y: { type: 'integer' },
+              delta: { type: 'integer' },
+              text: { type: 'string' },
+              key: { type: 'string' },
+              ms: { type: 'integer' },
+            },
+            required: ['action'],
+          },
+        },
+        observe_after: { type: 'boolean', description: 'true pour prendre une capture d\u2019écran juste après la séquence' },
+      }, ['steps']),
+    tool('mouse_control', 'Déplace la souris à l\u2019écran ou effectue un clic / défilement en temps réel. L\u2019utilisateur peut devoir autoriser.',
       {
         action: { type: 'string', enum: ['move', 'click', 'double_click', 'right_click', 'scroll', 'position'], description: 'Action souris' },
         x: { type: 'integer', description: 'Coordonnée horizontale X en pixels' },
@@ -123,8 +146,36 @@ async function tryOcr(imagePath) {
 
 function prepare(name, args) {
   args = args && typeof args === 'object' ? args : {};
+  if (name === 'desktop_state') {
+    return { name, display: 'Lire la fenêtre active, la souris et la résolution' };
+  }
   if (name === 'capture_screen') {
     return { name, display: 'Capture de l\u2019écran actuel (.png)' };
+  }
+  if (name === 'desktop_sequence') {
+    const rawSteps = Array.isArray(args.steps) ? args.steps : [];
+    if (!rawSteps.length) throw new Error('Indique au moins une étape dans steps.');
+    if (rawSteps.length > 15) throw new Error('Maximum 15 étapes par séquence.');
+    const steps = rawSteps.map((step, i) => {
+      if (!step || typeof step !== 'object') throw new Error(`Étape ${i + 1} invalide.`);
+      const action = String(step.action || '');
+      if (action === 'wait') {
+        const ms = Math.min(5000, Math.max(50, Math.round(Number(step.ms) || 300)));
+        return { action, ms, label: `pause ${ms} ms` };
+      }
+      if (action === 'type' || action === 'key') {
+        const prep = prepare('keyboard_type', { text: action === 'type' ? step.text : '', key: action === 'key' ? step.key : '' });
+        return { action, prep, label: prep.display.replace('Clavier : ', '') };
+      }
+      const prep = prepare('mouse_control', step);
+      return { action, prep, label: prep.display.replace('Souris : ', '') };
+    });
+    const observeAfter = args.observe_after === true || args.observe_after === 'true';
+    const summary = steps.map((s, i) => `${i + 1}. ${s.label}`).join('\n');
+    return {
+      name, steps, observeAfter,
+      display: `Séquence bureau (${steps.length} étape${steps.length > 1 ? 's' : ''}${observeAfter ? ' + capture' : ''}) :\n${summary}`,
+    };
   }
   if (name === 'mouse_control') {
     const action = String(args.action || 'position');
@@ -178,6 +229,18 @@ public class ElyInput {
 
 async function executeMouse(prep) {
   if (process.platform !== 'win32') throw new Error('Contrôle souris disponible uniquement sous Windows pour le moment.');
+  if (native.available()) {
+    try {
+      const res = await native.call('mouse', {
+        action: prep.action,
+        x: prep.x ?? 0,
+        y: prep.y ?? 0,
+        delta: prep.delta ?? -300,
+      });
+      if (prep.action === 'position') return { ok: true, text: `Position actuelle du curseur : ${res.text}` };
+      return { ok: true, text: `Action souris effectuée : ${prep.display}` };
+    } catch { /* repli PowerShell si besoin */ }
+  }
   if (prep.action === 'position') {
     const pos = await runPowerShell('Add-Type -AssemblyName System.Windows.Forms; $p=[System.Windows.Forms.Cursor]::Position; Write-Output "$($p.X),$($p.Y)"');
     return { ok: true, text: `Position actuelle du curseur : ${pos}` };
@@ -223,6 +286,15 @@ const MEDIA_VK = {
 
 async function sendMediaVk(code) {
   if (process.platform !== 'win32') throw new Error('Contrôle multimédia clavier disponible uniquement sous Windows.');
+  if (native.available()) {
+    const map = { 0xB3: 'media_play_pause', 0xB0: 'media_next', 0xB1: 'media_prev' };
+    if (map[code]) {
+      try {
+        await native.call('keyboard', { text: '', key: map[code] });
+        return;
+      } catch { /* repli PowerShell */ }
+    }
+  }
   const script = `${WIN32_MOUSE_TYPE}
 [ElyInput]::keybd_event(${code}, 0, 0, [UIntPtr]::Zero)
 [ElyInput]::keybd_event(${code}, 0, 2, [UIntPtr]::Zero)
@@ -232,6 +304,15 @@ async function sendMediaVk(code) {
 
 async function executeKeyboard(prep) {
   if (process.platform !== 'win32') throw new Error('Saisie clavier disponible uniquement sous Windows pour le moment.');
+  if (native.available()) {
+    try {
+      await native.call('keyboard', { text: prep.text || '', key: prep.key || '' });
+      if (prep.key && prep.key in MEDIA_VK && !prep.text) {
+        return { ok: true, text: `Touche multimédia envoyée : ${prep.key}` };
+      }
+      return { ok: true, text: `Saisie effectuée : ${prep.display}` };
+    } catch { /* repli PowerShell */ }
+  }
   if (prep.key && prep.key in MEDIA_VK) {
     await sendMediaVk(MEDIA_VK[prep.key]);
     if (!prep.text) return { ok: true, text: `Touche multimédia envoyée : ${prep.key}` };
@@ -272,6 +353,12 @@ function buildMediaUri({ platform, query, kind }) {
 
 async function openUriNative(target) {
   if (process.platform === 'win32') {
+    if (native.available()) {
+      try {
+        await native.call('open_uri', { uri: target });
+        return;
+      } catch { /* repli PowerShell */ }
+    }
     await runPowerShell("Start-Process -FilePath $env:ELY_MEDIA_URI", { ELY_MEDIA_URI: target });
     return;
   }
@@ -295,14 +382,59 @@ async function executeMedia(prep) {
   return { ok: true, text: `Ouvert sur ${prep.platform} : ${uri}` };
 }
 
+async function getLiveState() {
+  if (process.platform !== 'win32') {
+    return { window: '(non disponible hors Windows)', cursor: '?', screen: '?' };
+  }
+  if (native.available()) {
+    try {
+      const res = await native.call('desktop_state');
+      return { window: res.window || '', cursor: res.cursor || '?', screen: res.screen || '?' };
+    } catch { /* repli PowerShell */ }
+  }
+  const script = `
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public class ElyWin {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
+}
+"@
+$h = [ElyWin]::GetForegroundWindow()
+$sb = New-Object System.Text.StringBuilder 256
+[void][ElyWin]::GetWindowText($h, $sb, 256)
+$p = [System.Windows.Forms.Cursor]::Position
+$b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+$obj = @{ window = $sb.ToString(); cursor = "$($p.X),$($p.Y)"; screen = "$($b.Width)x$($b.Height)" }
+$obj | ConvertTo-Json -Compress
+`;
+  try {
+    const raw = await runPowerShell(script, {}, 6000);
+    return JSON.parse(raw);
+  } catch {
+    return { window: '', cursor: '?', screen: '?' };
+  }
+}
+
 async function execute(name, prep, { host, canVision = false } = {}) {
   try {
+    if (name === 'desktop_state') {
+      const state = await getLiveState();
+      return {
+        ok: true,
+        text: `Fenêtre active : ${state.window || '(aucun titre)'} | Écran : ${state.screen} | Souris : (${state.cursor})`,
+      };
+    }
     if (name === 'capture_screen') {
-      const shot = await captureScreen({ host });
+      const [shot, state] = await Promise.all([captureScreen({ host }), getLiveState()]);
+      const stateLine = `Fenêtre active : ${state.window || '(inconnu)'} | Souris : (${state.cursor})`;
       if (canVision) {
         return {
           ok: true,
-          text: `Capture d\u2019écran enregistrée (${shot.width}x${shot.height}) : ${shot.path}. L\u2019image est jointe pour analyse visuelle.`,
+          text: `Capture d\u2019écran enregistrée (${shot.width}x${shot.height}) : ${shot.path}\n${stateLine}\nL\u2019image est jointe pour analyse visuelle.`,
           images: [shot.base64],
           path: shot.path,
         };
@@ -311,9 +443,38 @@ async function execute(name, prep, { host, canVision = false } = {}) {
       return {
         ok: true,
         text: ocr
-          ? `Capture d\u2019écran enregistrée (${shot.width}x${shot.height}) : ${shot.path}\nTexte détecté à l\u2019écran (OCR) :\n${ocr}`
-          : `Capture d\u2019écran enregistrée (${shot.width}x${shot.height}) : ${shot.path}. Ce modèle n\u2019a pas la capacité Vision (et PaddleOCR n\u2019est pas installé dans Modules).`,
+          ? `Capture d\u2019écran enregistrée (${shot.width}x${shot.height}) : ${shot.path}\n${stateLine}\nTexte détecté à l\u2019écran (OCR) :\n${ocr}`
+          : `Capture d\u2019écran enregistrée (${shot.width}x${shot.height}) : ${shot.path}\n${stateLine}\nCe modèle n\u2019a pas la capacité Vision (et PaddleOCR n\u2019est pas installé dans Modules).`,
         path: shot.path,
+      };
+    }
+    if (name === 'desktop_sequence') {
+      const logs = [];
+      for (const step of prep.steps) {
+        if (step.action === 'wait') {
+          await new Promise((r) => setTimeout(r, step.ms));
+          logs.push(`Pause ${step.ms} ms`);
+        } else if (step.action === 'type' || step.action === 'key') {
+          const r = await executeKeyboard(step.prep);
+          logs.push(r.text);
+        } else {
+          const r = await executeMouse(step.prep);
+          logs.push(r.text);
+        }
+      }
+      if (prep.observeAfter) {
+        const cap = await execute('capture_screen', {}, { host, canVision });
+        return {
+          ok: true,
+          text: `${logs.join('\n')}\n\n${cap.text}`,
+          images: cap.images,
+          path: cap.path,
+        };
+      }
+      const state = await getLiveState();
+      return {
+        ok: true,
+        text: `${logs.join('\n')}\nFenêtre active : ${state.window || '(inconnu)'} | Souris : (${state.cursor})`,
       };
     }
     if (name === 'mouse_control') return await executeMouse(prep);
@@ -332,6 +493,7 @@ module.exports = {
   prepare,
   execute,
   captureScreen,
+  getLiveState,
   buildMediaUri,
   tryOcr,
 };

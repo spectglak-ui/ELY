@@ -196,6 +196,7 @@ function go(page) {
     refreshCompanion();
     renderAgenda();
     syncAgendaForm();
+    refreshMemory();
   }
   saveUi();
   refreshState();
@@ -233,7 +234,13 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'set-anim': saveSettings({ animations: !settings().animations }).then(() => sfx('toggle')); break;
+    case 'set-universal-tools': saveSettings({ universal_tools: !(settings().universal_tools !== false) }).then(() => sfx('toggle')); break;
     case 'new-conv': newConversation(); break;
+    case 'open-chats': openChatsModal(); break;
+    case 'close-chats': closeChatsModal(); break;
+    case 'chat-load': loadChatFromHistory(id); break;
+    case 'chat-del': act('chatDelete', { id }).then(refreshChatsList); break;
+    case 'memory-save': saveMemoryText(); break;
     case 'send': if (S.streaming) stopChat(); else sendText($('#input').value); break;
     case 'send-screen': if (!S.streaming) sendText($('#input').value, { captureScreen: true }); break;
     case 'sch-add': addSchedule(); break;
@@ -246,6 +253,7 @@ document.addEventListener('click', (e) => {
     case 'copy': copyText(decodeURIComponent(el.dataset.copy || '')); break;
     case 'copy-args': { const m = findTool(id); if (m) copyText(toolCopyText(m.tool)); break; }
     case 'approve': decideTool(id, true); break;
+    case 'approve-trust': decideTool(id, true, { trustDesktop: true }); break;
     case 'refuse': decideTool(id, false); break;
     case 'undo-tool': undoTool(id); break;
     case 'mfilter': S.mFilter = el.dataset.f; saveUi(); renderModels(true); sfx('toggle'); break;
@@ -314,6 +322,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if ($('#modalWrap').classList.contains('open')) closeModal(true);
+    else if ($('#chatsModal').classList.contains('open')) closeChatsModal();
     else if ($('#localImportModal').classList.contains('open')) closeLocalImportModal();
     else if ($('#loraApplyModal').classList.contains('open')) closeLoraApplyModal();
     else if ($('#drawerWrap').classList.contains('open')) closeDrawer();
@@ -359,6 +368,9 @@ function bindControls() {
     S.modTarget = e.target.value;
     refreshModules();
   });
+  if ($('#setCompanionModel')) {
+    $('#setCompanionModel').addEventListener('change', (e) => saveSettings({ companion_model: e.target.value }));
+  }
   if ($('#schCadence')) $('#schCadence').addEventListener('change', syncAgendaForm);
   $('#modelSearch').addEventListener('input', (e) => { S.mSearch = e.target.value; renderModels(true); });
   $('#modelSort').addEventListener('change', (e) => { S.mSort = e.target.value; saveUi(); renderModels(true); });

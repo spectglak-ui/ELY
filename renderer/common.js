@@ -184,12 +184,16 @@ const TOOLS = {
   generer_image: ['Générer une image', 'sparkles'],
   analyser_audio: ['Analyser un fichier audio', 'volume'],
   capture_screen: ['Capture d’écran', 'eye'],
+  desktop_state: ['État du bureau', 'activity'],
+  desktop_sequence: ['Séquence bureau (lot)', 'layers'],
   mouse_control: ['Piloter la souris', 'zap'],
   keyboard_type: ['Saisie clavier', 'terminal'],
   play_media: ['Lancer une musique / média', 'play'],
   schedule_create: ['Créer un rappel / tâche', 'activity'],
   schedule_list: ['Lire l’agenda', 'activity'],
   schedule_delete: ['Supprimer un rappel', 'trash'],
+  memory_save: ['Mémoriser (memory.md)', 'sparkles'],
+  memory_read: ['Lire la mémoire', 'info'],
 };
 const toolMeta = (name) => TOOLS[name] || [name || 'Outil', 'terminal'];
 
@@ -203,7 +207,9 @@ function toolArgsHTML(t) {
   const file = '<span class="tw-file">' + esc(str(t.target || a.path || '')) + '</span>';
   if (t.name === 'write_file') return file + '\n\n' + esc(str(a.content ?? ''));
   if (t.name === 'edit_file') {
-    return file + '\n\nRemplacer :\n' + esc(str(a.old_text ?? '')) + '\n\nPar :\n' + esc(str(a.new_text ?? ''));
+    const oldLines = String(a.old_text ?? '').split('\n').map((l) => '<span class="diff-del">- ' + esc(l) + '</span>').join('\n');
+    const newLines = String(a.new_text ?? '').split('\n').map((l) => '<span class="diff-add">+ ' + esc(l) + '</span>').join('\n');
+    return file + '\n\n' + oldLines + '\n' + newLines;
   }
   if (t.name === 'run_command') return '$ ' + esc(str(a.command ?? '')) + (isBackground(a) ? '\n(en arrière-plan : continue après la réponse)' : '');
   return (t.target ? file + '\n' : '') + hlJSON(a);

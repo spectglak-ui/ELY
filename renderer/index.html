@@ -74,6 +74,7 @@
         <label class="switch-label" for="swThinkTop"><span class="ic" data-ic="sparkles"></span>Réflexion approfondie
           <button class="switch violet" id="swThinkTop" data-act="think" role="switch" aria-checked="false" aria-label="Réflexion approfondie"></button>
         </label>
+        <button class="btn" data-act="open-chats"><span class="ic" data-ic="chat"></span>Historique</button>
         <button class="btn" data-act="new-conv"><span class="ic" data-ic="plus"></span>Nouvelle conversation</button>
       </div>
     </header>
@@ -283,6 +284,8 @@
                 <textarea class="txt-input" id="cmp_personality" data-cmp="personality" rows="2" maxlength="600" placeholder="Ex. : joyeux, me tutoie, réponses très courtes, un brin d’humour." aria-label="Personnalité"></textarea></div>
               <div class="set-row"><div class="sl"><b>Raccourci clavier</b><span>Ctrl + Maj + B (⌘ + Maj + B sur Mac) ouvre le petit chat</span></div>
                 <button class="switch" id="cmp_shortcut" data-bunny-switch="shortcut" role="switch" aria-checked="true" aria-label="Raccourci clavier"></button></div>
+              <div class="set-row"><div class="sl"><b>Modèle dédié au bureau</b><span>Optionnel : choisis un modèle plus léger/rapide pour Bunny sur le bureau</span></div>
+                <span class="selectwrap"><select id="setCompanionModel" aria-label="Modèle dédié à Bunny"></select><span class="ic" data-ic="chevd"></span></span></div>
             </div>
           </div>
 
@@ -331,6 +334,8 @@
                 <div class="btn-pair"><button class="btn sm" data-bunny-pick="whisper_model"><span class="ic" data-ic="folder"></span>Choisir</button><button class="btn sm" data-bunny-clear="whisper_model" aria-label="Modèle Whisper : retirer" title="Retirer"><span class="ic" data-ic="x"></span></button></div></div>
               <div class="set-row"><div class="sl"><b>Langue parlée</b><span>Ou détection automatique</span></div>
                 <span class="selectwrap"><select id="cmp_whisper_lang" data-cmp="whisper_lang" aria-label="Langue parlée"><option value="fr">Français</option><option value="en">Anglais</option><option value="es">Espagnol</option><option value="de">Allemand</option><option value="it">Italien</option><option value="pt">Portugais</option><option value="auto">Automatique</option></select><span class="ic" data-ic="chevd"></span></span></div>
+              <div class="set-row"><div class="sl"><b>Arrêt auto au silence (VAD)</b><span>Coupe le micro dès que tu arrêtes de parler (raccourci Alt+Espace)</span></div>
+                <button class="switch" id="cmp_vad_enabled" data-bunny-switch="vad_enabled" role="switch" aria-checked="true" aria-label="Arrêt auto au silence"></button></div>
               <details class="help"><summary>Installer whisper.cpp</summary>
                 <p>Télécharge la version pour ton système sur la page des versions de <code>ggml-org/whisper.cpp</code> (sous Windows : <code>whisper-bin-x64.zip</code>), puis un modèle comme <code>ggml-small.bin</code> depuis le lien donné dans sa documentation.</p>
               </details>
@@ -367,6 +372,17 @@
             <span class="selectwrap"><select id="setCtx"><option value="0">Automatique</option><option value="4096">4 096 tokens</option><option value="8192">8 192 tokens</option><option value="16384">16 384 tokens</option><option value="32768">32 768 tokens</option><option value="65536">65 536 tokens</option><option value="131072">131 072 tokens</option><option value="262144">262 144 tokens</option></select><span class="ic" data-ic="chevd"></span></span></div>
           <div class="set-row"><div class="sl"><b>Réflexion approfondie</b><span>Pour les modèles qui savent réfléchir avant de répondre</span></div>
             <button class="switch violet" id="swThinkDef" data-act="set-think" role="switch" aria-checked="false" aria-label="Réflexion par défaut"></button></div>
+          <div class="set-row"><div class="sl"><b>Outils universels (mode ReAct)</b><span>Permet aux modèles sans appels d’outils natifs d’utiliser quand même les outils</span></div>
+            <button class="switch" id="swUniversalTools" data-act="set-universal-tools" role="switch" aria-checked="true" aria-label="Outils universels"></button></div>
+        </div>
+
+        <div class="set-card" id="memoryCard">
+          <h3><span class="ic" data-ic="sparkles"></span>Mémoire persistante (memory.md)</h3>
+          <p class="set-desc">Préférences et faits que Bunny retient entre toutes tes conversations. Tu peux les modifier ici directement.</p>
+          <div class="set-row col">
+            <textarea class="txt-input" id="memoryInput" rows="5" maxlength="8000" placeholder="- Mon dossier de code principal est ...&#10;- Je préfère des réponses concises en français."></textarea>
+            <div class="presets"><button class="btn sm acc" data-act="memory-save"><span class="ic" data-ic="check"></span>Enregistrer la mémoire</button></div>
+          </div>
         </div>
 
         <div class="set-card" id="filesCard">
@@ -554,6 +570,16 @@
       <button class="btn" data-act="close-lora-apply">Annuler</button>
       <button class="btn acc" data-act="confirm-lora-apply"><span class="ic" data-ic="check"></span>Créer la variante</button>
     </div>
+  </div>
+</div>
+
+<div class="modal-wrap" id="chatsModal" aria-hidden="true">
+  <div class="scrim" data-act="close-chats"></div>
+  <div class="modal modal-wide" role="dialog" aria-modal="true" aria-label="Historique des conversations">
+    <h3><span class="ic" data-ic="chat" style="color:var(--acc)"></span><span>Historique des conversations</span></h3>
+    <p>Reprends une conversation précédente avec son fil et son contexte sauvegardés dans <code>~/.ely/chats</code>.</p>
+    <div id="chatsListBox" class="scan-list" style="max-height:340px;margin-top:14px"></div>
+    <div class="btns"><button class="btn" data-act="close-chats">Fermer</button></div>
   </div>
 </div>
 

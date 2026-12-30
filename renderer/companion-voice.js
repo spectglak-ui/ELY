@@ -171,6 +171,8 @@ const Mic = (() => {
   let stream = null;
   let chunks = [];
   let limit = null;
+  let vadTimer = null;
+  let vadCtx = null;
 
   function wavBytes(samples, rate) {
     const view = new DataView(new ArrayBuffer(44 + samples.length * 2));
@@ -211,17 +213,47 @@ const Mic = (() => {
     }
   }
 
-  async function start(onLimit) {
+  async function start(onLimit, { vad = false } = {}) {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     chunks = [];
     recorder = new MediaRecorder(stream);
     recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
     recorder.start();
     limit = setTimeout(onLimit, 45000);
+    if (vad) {
+      try {
+        vadCtx = new AudioContext();
+        const src = vadCtx.createMediaStreamSource(stream);
+        const analyser = vadCtx.createAnalyser();
+        analyser.fftSize = 512;
+        src.connect(analyser);
+        const buf = new Uint8Array(analyser.fftSize);
+        let spoke = false;
+        let silenceSince = 0;
+        const startedAt = performance.now();
+        vadTimer = setInterval(() => {
+          if (!recorder) return;
+          analyser.getByteTimeDomainData(buf);
+          let sum = 0;
+          for (const v of buf) sum += ((v - 128) / 128) ** 2;
+          const rms = Math.sqrt(sum / buf.length);
+          if (rms > 0.03) {
+            spoke = true;
+            silenceSince = 0;
+          } else if (spoke && performance.now() - startedAt > 900) {
+            if (!silenceSince) silenceSince = performance.now();
+            else if (performance.now() - silenceSince > 1500) onLimit();
+          }
+        }, 120);
+      } catch { /* fallback manuel */ }
+    }
   }
 
   function release() {
     clearTimeout(limit);
+    clearInterval(vadTimer);
+    vadTimer = null;
+    if (vadCtx) { try { vadCtx.close(); } catch {} vadCtx = null; }
     if (stream) for (const track of stream.getTracks()) track.stop();
     stream = null;
     recorder = null;

@@ -662,3 +662,7 @@ select,.txt-input,.searchbox{background:rgba(9,13,22,.78);border-radius:12px;bac
 .composer-pill-btn:hover{color:var(--acc);border-color:var(--acc-line);background:var(--acc-soft)}
 .send-btn{border-radius:99px;width:40px;height:40px}
 .msg-user{border-radius:18px 18px 4px 18px;backdrop-filter:blur(12px);box-shadow:0 8px 24px -14px var(--acc-glow)}
+.diff-del{display:inline-block;width:100%;color:#ff7b91;background:rgba(255,84,112,.11);padding:1px 4px;border-radius:4px}
+.diff-add{display:inline-block;width:100%;color:#5ee8ad;background:rgba(61,220,151,.1);padding:1px 4px;border-radius:4px}
+.tool-img-wrap{margin-top:10px}
+.tool-img{max-width:100%;max-height:260px;border-radius:12px;border:1px solid var(--line2);display:block;object-fit:contain;background:#060911}

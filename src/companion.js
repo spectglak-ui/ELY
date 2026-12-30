@@ -49,6 +49,7 @@ const DEFAULTS = {
   whisper_path: '',        // programme whisper-cli (pour parler à Bunny)
   whisper_model: '',
   whisper_lang: 'fr',
+  vad_enabled: true,       // arrêt automatique du micro après un silence
   x: null,                 // position de Bunny à l'écran
   y: null,
 };
@@ -73,6 +74,7 @@ function update(current, changes) {
   if (has('enabled')) next.enabled = !!changes.enabled;
   if (has('shortcut')) next.shortcut = !!changes.shortcut;
   if (has('voice_enabled')) next.voice_enabled = !!changes.voice_enabled;
+  if (has('vad_enabled')) next.vad_enabled = !!changes.vad_enabled;
   if (has('name')) next.name = cleanText(changes.name, 24) || DEFAULTS.name;
   if (has('personality')) next.personality = cleanText(changes.personality, 600, true);
   for (const key of ['fur', 'eyes', 'accent']) {

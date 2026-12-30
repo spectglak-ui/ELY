@@ -13,16 +13,94 @@ process.env.ELY_DATA_DIR = path.join(process.env.HOME, '.ely');
 fs.mkdirSync(process.env.HOME, { recursive: true });
 
 const { App } = require('../src/app');
+const { trim } = require('../src/agent');
 const desktop = require('../src/desktop');
+const { native } = require('../src/native');
 const scheduler = require('../src/scheduler');
 
+describe('Pont natif Rust (ely-native)', () => {
+  test('répond en quelques millisecondes à ping, desktop_state et memory si compilé', async () => {
+    if (!native.available()) return;
+    const t0 = Date.now();
+    const pong = await native.call('ping');
+    assert.equal(pong.text, 'pong');
+    const st = await desktop.getLiveState();
+    assert.match(st.cursor, /^-?\d+,-?\d+$/);
+    assert.match(st.screen, /^\d+x\d+$/);
+    const mem = await native.call('memory');
+    assert.ok(mem.total_gb > 0);
+    const elapsed = Date.now() - t0;
+    assert.ok(elapsed < 3000, `Trop lent : ${elapsed} ms`);
+    native.stop();
+  });
+});
+
 describe('Contrôle bureau & Musique', () => {
-  test('prépare les actions souris, clavier et capture avec messages clairs', () => {
+  test('prépare les actions souris, clavier, capture et séquence groupée', () => {
+    assert.match(desktop.prepare('desktop_state', {}).display, /fenêtre active/);
     assert.match(desktop.prepare('capture_screen', {}).display, /Capture/);
     assert.match(desktop.prepare('mouse_control', { action: 'click', x: 100, y: 200 }).display, /click à \(100, 200\)/);
     assert.throws(() => desktop.prepare('mouse_control', { action: 'click' }), /coordonnées/);
     assert.match(desktop.prepare('keyboard_type', { text: 'Bonjour' }).display, /Bonjour/);
     assert.throws(() => desktop.prepare('keyboard_type', {}), /Indique/);
+
+    const seq = desktop.prepare('desktop_sequence', {
+      steps: [
+        { action: 'click', x: 120, y: 240 },
+        { action: 'wait', ms: 200 },
+        { action: 'type', text: 'Lo-Fi' },
+        { action: 'key', key: 'enter' },
+      ],
+      observe_after: true,
+    });
+    assert.equal(seq.steps.length, 4);
+    assert.equal(seq.observeAfter, true);
+    assert.match(seq.display, /Séquence bureau \(4 étapes \+ capture\)/);
+  });
+
+  test('confiance bureau (×10) évite de redemander sur les actions suivantes, et trim garde les 2 dernières images', async () => {
+    const msgs = [
+      { role: 'user', content: '1', images: ['img1'] },
+      { role: 'user', content: '2', images: ['img2'] },
+      { role: 'user', content: '3', images: ['img3'] },
+    ];
+    trim(msgs, 50000);
+    assert.equal(msgs[0].images, undefined);
+    assert.deepEqual(msgs[1].images, ['img2']);
+    assert.deepEqual(msgs[2].images, ['img3']);
+
+    let step = 0;
+    const engine = {
+      kind: 'ollama',
+      installedModels: async () => [{ name: 'v', size_gb: 2, digest: '' }],
+      capabilities: async () => ['tools', 'vision'],
+      async* chatStream() {
+        step += 1;
+        if (step === 1) yield { message: { content: '', tool_calls: [{ function: { name: 'capture_screen', arguments: {} } }] }, done: true };
+        else if (step === 2) yield { message: { content: '', tool_calls: [{ function: { name: 'capture_screen', arguments: {} } }] }, done: true };
+        else yield { message: { content: 'Fini.' }, done: true };
+      },
+    };
+    const asked = [];
+    const app = new App({
+      engine,
+      host: {
+        send: (ch, ev) => {
+          if (ch === 'chat' && ev.type === 'tool') {
+            asked.push(ev.needs_approval);
+            if (ev.needs_approval) app.approve(ev.id, true, { trustDesktop: true });
+          }
+        },
+        captureScreen: async (target) => {
+          fs.writeFileSync(target, 'PNG');
+          return { path: target, base64: 'ZmFrZS1wbmc=', width: 1280, height: 720 };
+        },
+      },
+    });
+    app.updateSettings({ model: 'v', workspace: path.join(TMP, 'atelier'), policy: 'ask' });
+    await app.sendMessage('Regarde deux fois', 'main');
+    while (app.chat) await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(asked, [true, false]);
   });
 
   test('construit les liens Spotify / YouTube Music / Deezer pour une playlist', () => {

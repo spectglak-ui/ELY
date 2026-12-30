@@ -168,9 +168,12 @@ function toolHTML(m) {
   const args = '<pre>' + toolArgsHTML(m) + '</pre>';
   let body = '';
   if (m.status === 'pending') {
+    const isDesktop = ['capture_screen', 'desktop_sequence', 'mouse_control', 'keyboard_type', 'play_media'].includes(m.name);
     // La commande ou le contenu exact reste visible au moment de décider.
     body = args + (m.reason ? '<div class="why">' + esc(m.reason) + '</div>' : '')
-      + '<div class="btns"><button type="button" class="yes" data-act="approve" data-id="' + esc(m.id) + '"' + (m.armed ? '' : ' disabled') + '>Autoriser</button>'
+      + '<div class="btns">'
+      + (isDesktop ? '<button type="button" data-act="approve-trust" data-id="' + esc(m.id) + '"' + (m.armed ? '' : ' disabled') + '>×10</button>' : '')
+      + '<button type="button" class="yes" data-act="approve" data-id="' + esc(m.id) + '"' + (m.armed ? '' : ' disabled') + '>Autoriser</button>'
       + '<button type="button" class="no" data-act="refuse" data-id="' + esc(m.id) + '"' + (m.armed ? '' : ' disabled') + '>Refuser</button></div>';
   } else {
     body = '<details' + (m.open ? ' open' : '') + '><summary>Détails</summary>' + args
@@ -406,6 +409,15 @@ function onChat(ev) {
     case 'restore':
       if (ev.source !== 'companion') bringBack();
       break;
+    case 'load':
+      if (ev.source !== 'companion') {
+        api('transcript').then((past) => {
+          B.items = [];
+          for (const item of past.items.slice(-40)) add({ ...item, armed: item.status === 'pending' });
+          renderAll();
+        }).catch(() => {});
+      }
+      break;
     default:
       break;
   }
@@ -499,7 +511,7 @@ async function toggleMic() {
   if (!B.listening) {
     Voice.stop();
     try {
-      await Mic.start(() => toggleMic());
+      await Mic.start(() => toggleMic(), { vad: !(B.look && B.look.vad_enabled === false) });
     } catch {
       return fail('Micro indisponible : vérifie qu’il est branché et autorisé par le système.');
     }
@@ -655,7 +667,7 @@ function bind() {
         m.undone = true;
       } else if (m.status === 'pending') {
         m.status = 'running';
-        await api('approve', { id, allow: action === 'approve' });
+        await api('approve', { id, allow: action === 'approve' || action === 'approve-trust', trustDesktop: action === 'approve-trust' });
       }
     } catch (err) {
       fail(err.message);
@@ -664,7 +676,13 @@ function bind() {
     els.bubble.hidden = true;
     refresh();
   });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setOpen(false); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') setOpen(false);
+    if (e.altKey && e.code === 'Space' && B.open && B.look && B.look.mic_ready) {
+      e.preventDefault();
+      toggleMic();
+    }
+  });
   document.addEventListener('contextmenu', (e) => {
     if (e.target.closest('textarea')) return;
     e.preventDefault();

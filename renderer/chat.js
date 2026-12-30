@@ -130,12 +130,15 @@ function toolNodeHTML(m) {
   if (t.result != null) {
     const shown = t.result.length > 20000 ? t.result.slice(0, 20000) + '\n… (affichage tronqué)' : t.result;
     const open = t.status === 'ok' && t.result.length <= 600;
-    res = '<details class="tool-res"' + (open ? ' open' : '') + '><summary>' + ic('chevr', 13).replace('class="ic"', 'class="ic chev"') + 'Résultat</summary><pre>' + esc(shown) + '</pre></details>';
+    const imgHTML = t.image ? '<div class="tool-img-wrap"><img class="tool-img" src="data:image/png;base64,' + t.image + '" alt="Aperçu visuel"></div>' : '';
+    res = imgHTML + '<details class="tool-res"' + (open ? ' open' : '') + '><summary>' + ic('chevr', 13).replace('class="ic"', 'class="ic chev"') + 'Résultat</summary><pre>' + esc(shown) + '</pre></details>';
   }
   let extra = '';
   if (t.status === 'pending') {
+    const isDesktop = ['capture_screen', 'desktop_sequence', 'mouse_control', 'keyboard_type', 'play_media'].includes(t.name);
     extra = (t.reason ? '<div class="tool-why">' + ic('shield', 13) + '<span>' + esc(t.reason) + '</span></div>' : '')
       + '<div class="tool-approve"><span>Autoriser cette action ?</span><span class="btns">'
+      + (isDesktop ? '<button class="btn sm" data-act="approve-trust" data-id="' + esc(t.id) + '" title="Autorise celle-ci et les 10 prochaines actions bureau sans redemander">' + ic('sparkles', 13) + 'Autoriser (×10)</button>' : '')
       + '<button class="btn acc sm" data-act="approve" data-id="' + esc(t.id) + '">' + ic('check', 13) + 'Autoriser</button>'
       + '<button class="btn ghost-red sm" data-act="refuse" data-id="' + esc(t.id) + '">' + ic('x', 13) + 'Refuser</button></span></div>';
   } else if (t.status === 'ok' && t.undoable) {
@@ -321,8 +324,8 @@ let stashedThread = null;
 const cue = (name) => { if (!remoteTurn) sfx(name); };
 function toThreadMessage(item) {
   if (item.kind === 'tool') {
-    const { id, name, args, command, target, reason, status, result, undoable, undone } = item;
-    return { id: uid(), role: 'tool', ts: item.ts, tool: { id, name, args: args || {}, command, target, reason, status, result, undoable, undone } };
+    const { id, name, args, command, target, reason, status, result, undoable, undone, image } = item;
+    return { id: uid(), role: 'tool', ts: item.ts, tool: { id, name, args: args || {}, command, target, reason, status, result, undoable, undone, image } };
   }
   return { id: uid(), role: item.kind, ts: item.ts, text: item.text };
 }
@@ -397,12 +400,15 @@ function onChat(ev) {
         syncPendingUI();
       }
       break;
+    case 'load':
+      api('transcript').then(loadTranscript).catch(() => {});
+      break;
     case 'start':
       setStreaming(true);
       S.numCtx = ev.num_ctx || S.numCtx;
       S.curModel = ev.model;
       updateCtx();
-      if (ev.has_tools === false) {
+      if (ev.has_tools === false && !settings().universal_tools) {
         addMessage({ id: uid(), role: 'notice', text: 'Ce modèle ne sait pas utiliser d’outils : il répondra, mais n’agira pas sur ton atelier.' });
       }
       syncPendingUI();
@@ -448,6 +454,7 @@ function onChat(ev) {
       t.result = String(ev.result ?? '');
       t.status = ev.status || toolStatusOf(t.result);
       t.undoable = !!ev.undoable && t.status === 'ok';
+      if (ev.image) t.image = ev.image;
       replaceMsgNode(m);
       if (t.status === 'refused') {
         cue('no');
@@ -557,13 +564,13 @@ async function sendText(raw, { captureScreen = false } = {}) {
 async function stopChat() {
   await act('stop', {}, { quiet: true });
 }
-async function decideTool(id, allow) {
+async function decideTool(id, allow, { trustDesktop = false } = {}) {
   const m = findTool(id);
   if (!m || m.tool.status !== 'pending') return;
   m.tool.status = 'running';
   replaceMsgNode(m);
   syncPendingUI();
-  const ok = await act('approve', { id, allow }, { quiet: true });
+  const ok = await act('approve', { id, allow, trustDesktop }, { quiet: true });
   if (ok === undefined) {
     // La demande n'est plus active : on laisse le résultat final remettre la carte à jour.
     toast('info', 'Cette demande n’est plus active.');
@@ -630,4 +637,40 @@ function updateModelSelect() {
   sw.title = canThink ? '' : 'Ce modèle ne propose pas la réflexion approfondie';
   if (!isExternal()) $('#loadedModel').textContent = S.loadedModel || '—';
   return cur;
+}
+
+/* ---------- Historique multi-conversations ---------- */
+async function openChatsModal() {
+  const w = $('#chatsModal');
+  w.classList.add('open');
+  w.setAttribute('aria-hidden', 'false');
+  await refreshChatsList();
+}
+function closeChatsModal() {
+  const w = $('#chatsModal');
+  w.classList.remove('open');
+  w.setAttribute('aria-hidden', 'true');
+}
+async function refreshChatsList() {
+  const list = await act('chatsList', {}, { quiet: true });
+  const box = $('#chatsListBox');
+  if (!box || !list) return;
+  if (!list.length) {
+    setHTML(box, '<span class="empty" style="padding:10px;display:block">Aucune conversation sauvegardée pour le moment.</span>');
+    return;
+  }
+  setHTML(box, list.map((c) => '<div class="scan-item">'
+    + '<div><b>' + esc(c.title) + '</b>'
+    + '<span>' + esc(c.model || '—') + ' · ' + c.count + ' messages · ' + esc(String(c.updated_at || '').slice(0, 16).replace('T', ' ')) + '</span></div>'
+    + '<div class="btn-pair">'
+    + '<button class="btn sm acc" data-act="chat-load" data-id="' + esc(c.id) + '">Reprendre</button>'
+    + '<button class="btn icon sm ghost-red" data-act="chat-del" data-id="' + esc(c.id) + '" aria-label="Supprimer">' + ic('trash', 13) + '</button>'
+    + '</div></div>').join(''));
+}
+async function loadChatFromHistory(id) {
+  const res = await act('chatLoad', { id });
+  if (!res) return;
+  loadTranscript(res);
+  closeChatsModal();
+  toast('ok', 'Conversation chargée.');
 }

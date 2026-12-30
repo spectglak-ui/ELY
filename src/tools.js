@@ -64,10 +64,15 @@ function agentDefinitions() {
     tool('edit_file', 'Remplace un passage d\u2019un fichier texte existant. L\u2019utilisateur peut devoir accepter.',
       { path: path_, old_text: str('Passage exact à remplacer, présent une seule fois'), new_text: str('Nouveau passage') },
       ['path', 'old_text', 'new_text']),
-    tool('run_command', 'Exécute une commande du système dans le dossier de travail. Elle est coupée après 60 s, sauf en arrière-plan. '
+    tool('run_command', 'Exécute une commande du système dans le dossier de travail. Coupée après timeout_s (60 s par défaut, max 300 s), sauf en arrière-plan. '
       + 'Pour ouvrir une application ou un fichier à l\u2019écran, utilise open_item. L\u2019utilisateur peut devoir accepter.',
-    { command: str('Commande à exécuter'), background: { type: 'boolean', description: 'true pour une commande longue (installation, serveur)' } }, ['command']),
-    tool('check_command', 'Donne l\u2019état et la nouvelle sortie d\u2019une commande lancée en arrière-plan.', { id }, ['id']),
+    {
+      command: str('Commande à exécuter'),
+      background: { type: 'boolean', description: 'true pour une commande longue (installation, serveur)' },
+      timeout_s: { type: 'integer', description: 'Délai maximum en secondes avant coupure (10 à 300, défaut 60)' },
+    }, ['command']),
+    tool('check_command', 'Donne l\u2019état et la nouvelle sortie d\u2019une commande lancée en arrière-plan (peut attendre wait_seconds).',
+      { id, wait_seconds: { type: 'integer', description: 'Attente max en secondes (0 à 25) avant de répondre si la commande tourne encore' } }, ['id']),
     tool('stop_command', 'Arrête une commande lancée en arrière-plan.', { id }, ['id']),
     tool('open_item', 'Ouvre à l\u2019écran une application, un fichier, un dossier ou une adresse web ; cela reste ouvert. L\u2019utilisateur peut devoir accepter.',
       {
@@ -596,8 +601,12 @@ async function runShell(ws, args, options = {}) {
     if (!options.jobs) throw new ToolError('Les commandes en arrière-plan ne sont pas disponibles ici.');
     return options.jobs.start(ws, command, options.shell);
   }
+  const timeoutS = args.timeout_s !== undefined ? Math.min(300, Math.max(10, Math.round(Number(args.timeout_s) || 60))) : null;
+  const timeout = timeoutS ? timeoutS * 1000 : options.timeout;
   return collectProcess(spawnShell(ws, command, options.shell), {
-    ...options, hint: options.jobs ? ' Pour une commande longue, relance avec « background: true ».' : '',
+    ...options,
+    ...(timeout ? { timeout } : {}),
+    hint: options.jobs ? ' Pour une commande longue, relance avec « background: true » ou « timeout_s » (jusqu\u2019à 300 s).' : '',
   });
 }
 
@@ -620,7 +629,17 @@ async function executeDetailed(name, args, ws, hardwareInfo, options = {}) {
     if (name === 'run_command') return await runShell(ws, args, options);
     if (name === 'check_command' || name === 'stop_command') {
       if (!options.jobs) return { ok: false, text: 'Erreur : aucune commande en arrière-plan ici.' };
-      return name === 'check_command' ? options.jobs.check(args.id) : options.jobs.stop(args.id);
+      if (name === 'stop_command') return options.jobs.stop(args.id);
+      const waitS = Math.min(25, Math.max(0, Math.round(Number(args.wait_seconds) || 0)));
+      if (waitS > 0) {
+        const deadline = Date.now() + waitS * 1000;
+        while (Date.now() < deadline && !(options.cancelled && options.cancelled())) {
+          const job = options.jobs.find(args.id);
+          if (!job || !job.running) break;
+          await new Promise((r) => setTimeout(r, 350));
+        }
+      }
+      return options.jobs.check(args.id);
     }
     // La demande déjà préparée (celle qui a été montrée) est exécutée telle quelle.
     if (name === 'open_item') return { ok: true, text: await launch.run(options.prepared || launch.prepare(args, ws)) };

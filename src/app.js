@@ -7,6 +7,7 @@ const path = require('node:path');
 
 const { Agent, contextSize, restore } = require('./agent');
 const bench = require('./bench');
+const chats = require('./chats');
 const companion = require('./companion');
 const config = require('./config');
 const desktop = require('./desktop');
@@ -17,9 +18,12 @@ const evaluate = require('./evaluate');
 const extensions = require('./extensions');
 const hardware = require('./hardware');
 const localModels = require('./local-models');
+const memory = require('./memory');
 const modules = require('./modules');
 const { Monitor } = require('./monitor');
 const pythonEnv = require('./python-env');
+const { worker } = require('./python-worker');
+const { native } = require('./native');
 const recommend = require('./recommend');
 const scheduler = require('./scheduler');
 const tools = require('./tools');
@@ -89,6 +93,8 @@ class App {
     this.previousUndo = null;
     this.previousSeen = null;
     // Ce que les fenêtres affichent : une fenêtre ouverte après coup retrouve la conversation en cours.
+    this.chatId = chats.newId();
+    this.previousChatId = null;
     this.log = [];
     this.logAnswer = null;
     this.previousLog = null;
@@ -324,7 +330,9 @@ class App {
     if (['comfort', 'compact'].includes(changes.density)) next.density = changes.density;
     if ('animations' in changes) next.animations = !!changes.animations;
     if ('sounds' in changes) next.sounds = !!changes.sounds;
+    if ('universal_tools' in changes) next.universal_tools = !!changes.universal_tools;
     if ('model' in changes) next.model = changes.model ? (next.engine === 'openai' ? checkModel(changes.model) : checkName(changes.model)) : '';
+    if ('companion_model' in changes) next.companion_model = changes.companion_model ? (next.engine === 'openai' ? checkModel(changes.companion_model) : checkName(changes.companion_model)) : '';
     this.settings = next;
     config.save('settings.json', next);
     if (engineTouched) this.useEngine();
@@ -404,9 +412,15 @@ class App {
     // Une adresse peut emporter des données, comme pour le web.
     if (open && open.url && seen.local) return 'Bunny a lu des données de ton ordinateur : vérifie l\u2019adresse avant qu\u2019elle parte.';
     // Une page web peut contenir des consignes cachées : après en avoir lu une, rien de sensible sans toi.
-    const isSensitive = tools.SENSITIVE.includes(name) || desktop.SENSITIVE.includes(name) || scheduler.SENSITIVE.includes(name);
+    const isDesktopSensitive = desktop.SENSITIVE.includes(name);
+    const isSensitive = tools.SENSITIVE.includes(name) || isDesktopSensitive || scheduler.SENSITIVE.includes(name) || memory.SENSITIVE.includes(name);
     if (seen.web && (custom || isSensitive)) {
       return afterWeb;
+    }
+    // Budget de confiance bureau (ex. 10 actions enchaînées sans redemander après autorisation).
+    if (isDesktopSensitive && seen.desktopBudget > 0) {
+      seen.desktopBudget -= 1;
+      return false;
     }
     // Outil ajouté par l'utilisateur : accord demandé, sauf s'il a écrit « "accord": false » dans son fichier.
     if (custom) return policy !== 'all' && extra.confirms(name);
@@ -529,7 +543,10 @@ class App {
         break;
       case 'tool_result': {
         const item = tool();
-        if (item) Object.assign(item, { result: String(event.result).slice(0, 20001), status: event.status, undoable: !!event.undoable });
+        if (item) {
+          Object.assign(item, { result: String(event.result).slice(0, 20001), status: event.status, undoable: !!event.undoable });
+          if (event.image) item.image = event.image;
+        }
         break;
       }
       case 'notice':
@@ -543,6 +560,7 @@ class App {
             Object.assign(item, { status: 'refused', result: item.result || 'Annulé.' });
           }
         }
+        this.saveCurrentChat();
         break;
       case 'done':
       case 'stopped':
@@ -553,8 +571,43 @@ class App {
     }
   }
 
+  saveCurrentChat() {
+    if (!this.log.length && !this.agent.messages.length) return null;
+    try {
+      return chats.saveChat({
+        id: this.chatId,
+        model: this.settings.model,
+        messages: this.agent.messages,
+        log: this.log,
+        seen: this.agent.seen,
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  loadSavedChat(id) {
+    if (this.chat) throw new EngineError('Arrête d\u2019abord la réponse en cours.');
+    const saved = chats.loadChat(id);
+    if (!saved) throw new EngineError('Conversation introuvable.');
+    this.saveCurrentChat();
+    this.chatId = saved.id;
+    this.agent.reset();
+    this.agent.messages = Array.isArray(saved.messages) ? saved.messages : [];
+    if (saved.seen) {
+      this.agent.seen.web = !!saved.seen.web;
+      this.agent.seen.local = !!saved.seen.local;
+      this.agent.seen.sites = new Set(Array.isArray(saved.seen.sites) ? saved.seen.sites : []);
+    }
+    this.undo.clear();
+    this.log = Array.isArray(saved.log) ? saved.log : [];
+    this.logAnswer = null;
+    this.emit('chat', { type: 'load', source: 'main', chat_id: this.chatId });
+    return this.transcript();
+  }
+
   transcript() {
-    return { items: this.log.filter((item) => item.kind !== 'agent' || item.text.trim()), busy: !!this.chat };
+    return { items: this.log.filter((item) => item.kind !== 'agent' || item.text.trim()), busy: !!this.chat, chat_id: this.chatId };
   }
 
   // ---------------------------------------------------------------- conversation
@@ -567,11 +620,20 @@ class App {
     if (this.chat) throw new EngineError('Une réponse est déjà en cours.');
     if (this.evalJob.running || this.engineTest.running) throw new EngineError('Un test est en cours, patiente un instant.');
     // Depuis le bureau, la fenêtre principale n'a peut-être jamais choisi de modèle.
-    if (source === 'companion' && !this.settings.model) {
+    if (source === 'companion' && !this.settings.model && !this.settings.companion_model) {
       const [first] = await this.engine.installedModels();
       if (first) this.updateSettings({ model: first.name });
     }
-    const model = await this.findInstalled(this.settings.model);
+    let model;
+    if (source === 'companion' && this.settings.companion_model) {
+      try {
+        model = await this.findInstalled(this.settings.companion_model);
+      } catch {
+        model = await this.findInstalled(this.settings.model);
+      }
+    } else {
+      model = await this.findInstalled(this.settings.model);
+    }
     const caps = await this.capabilities(model.name, model.digest);
     let images = null;
     let promptText = text;
@@ -626,7 +688,7 @@ class App {
       try {
         await this.agent.run(promptText, {
           model: model.name, capabilities: caps, workspace, hardware: hw, numCtx, extensions: extra, persona,
-          images, host: this.host,
+          images, host: this.host, universalTools: !!this.settings.universal_tools,
           temperature: this.settings.temperature, think: this.settings.think,
           emit, approve, needsApproval: (name, request, details) => this.needsApproval(name, extra, request, details),
           shell: this.settings.shell, maxSteps: this.settings.max_steps, jobs: this.jobs,
@@ -642,11 +704,14 @@ class App {
     })();
   }
 
-  approve(id, allow) {
+  approve(id, allow, { trustDesktop = false } = {}) {
     const decide = this.approvals.get(id);
     if (!decide) throw new EngineError('Cette demande n\u2019est plus active.');
     const item = this.log.find((entry) => entry.kind === 'tool' && entry.id === id);
     if (item && allow === true) item.status = 'running';
+    if (allow === true && trustDesktop && item && desktop.SENSITIVE.includes(item.name)) {
+      this.agent.seen.desktopBudget = 10;
+    }
     // L'autre fenêtre retire ses boutons avant que le résultat n'arrive.
     this.emit('chat', { type: 'decision', id, allow: allow === true });
     decide(allow === true);
@@ -658,12 +723,15 @@ class App {
 
   resetConversation(source) {
     if (this.chat) throw new EngineError('Arrête d\u2019abord la réponse en cours.');
+    this.saveCurrentChat();
+    this.previousChatId = this.chatId;
     this.previousMessages = this.agent.messages;
     this.previousUndo = new Map(this.undo);
     this.previousSeen = this.agent.seen;
     this.agent.reset();
     this.undo.clear();
     this.previousLog = this.log;
+    this.chatId = chats.newId();
     this.log = [];
     this.logAnswer = null;
     if (source) this.emit('chat', { type: 'reset', source });
@@ -672,6 +740,7 @@ class App {
   restoreConversation(source) {
     if (this.chat) throw new EngineError('Arrête d\u2019abord la réponse en cours.');
     if (!this.previousMessages) throw new EngineError('Rien à restaurer.');
+    this.chatId = this.previousChatId || chats.newId();
     this.agent.messages = this.previousMessages;
     this.agent.seen = this.previousSeen;
     for (const [id, snapshot] of this.previousUndo) this.undo.set(id, snapshot);
@@ -1197,6 +1266,8 @@ class App {
     this.cancelEvaluation();
     this.cancelEngineTest();
     this.cancelLocalImport();
+    worker.stop();
+    native.stop();
     for (const tag of this.pulls.keys()) this.cancelPull(tag);
     for (const id of this.moduleJobs.keys()) this.moduleCancel(id);
     await this.ollama.stop();
@@ -1247,11 +1318,17 @@ class App {
       scheduleCreate: (input) => scheduler.createTask(input),
       scheduleToggle: ({ id, enabled }) => scheduler.toggleTask(id, enabled),
       scheduleDelete: ({ id }) => scheduler.deleteTask(id),
-      approve: ({ id, allow }) => this.approve(id, allow),
+      approve: ({ id, allow, trustDesktop }) => this.approve(id, allow, { trustDesktop: !!trustDesktop }),
       stop: () => this.stop(),
       resetConversation: () => this.resetConversation('main'),
       restoreConversation: () => this.restoreConversation('main'),
       transcript: () => this.transcript(),
+      chatsList: () => chats.listChats(),
+      chatLoad: ({ id }) => this.loadSavedChat(id),
+      chatRename: ({ id, title }) => chats.renameChat(id, title),
+      chatDelete: ({ id }) => { chats.deleteChat(id); return { ok: true }; },
+      memoryGet: () => ({ text: memory.load() }),
+      memorySet: ({ text }) => ({ text: memory.save(text) }),
       companion: () => this.companionView(),
       companionSet: (changes) => this.updateCompanion(changes),
       companionPick: ({ key }) => this.pickCompanionFile(key),

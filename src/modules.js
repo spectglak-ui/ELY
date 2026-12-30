@@ -10,6 +10,7 @@ const config = require('./config');
 const extensions = require('./extensions');
 const localModels = require('./local-models');
 const pythonEnv = require('./python-env');
+const { worker } = require('./python-worker');
 const CATALOG = require('./modules-catalog.json');
 
 const STATE_FILE = 'modules.json';
@@ -641,6 +642,38 @@ function setEnabled(id, enabled) {
   return state;
 }
 
+/** Exécute une capacité Python via le worker persistant (modèles gardés chauds en RAM/VRAM). */
+const WORKER_TASKS = {
+  memoire_rag: (args, ws) => worker.call('rag', { question: args.question, root: args.cible ? ws.resolve(args.cible) : ws.root }),
+  lire_image_ocr: (args, ws) => worker.call('ocr', { image: ws.resolve(args.image) }),
+  chercher_image_clip: (args, ws) => worker.call('clip', { image: ws.resolve(args.image), descriptions: args.descriptions }),
+  generer_image: (args, ws) => worker.call('diffusers', { prompt: args.invite, out_path: ws.resolve(args.sortie) }, { timeout: 300000 }),
+  analyser_audio: (args, ws) => worker.call('audio', { audio: ws.resolve(args.audio) }),
+};
+
+function hasWorkerTask(name) {
+  return Object.prototype.hasOwnProperty.call(WORKER_TASKS, name);
+}
+
+async function runWorkerTask(name, args, ws) {
+  const fn = WORKER_TASKS[name];
+  if (!fn) throw new Error(`Tâche worker inconnue : ${name}`);
+  const res = await fn(args || {}, ws);
+  let imageBase64 = '';
+  if (res.image_path && fs.existsSync(res.image_path)) {
+    try {
+      const buf = fs.readFileSync(res.image_path);
+      if (buf.length <= 2_500_000) imageBase64 = buf.toString('base64');
+    } catch { /* ignoré */ }
+  }
+  return {
+    ok: true,
+    text: res.text || 'Terminé.',
+    image: imageBase64 || undefined,
+    path: res.image_path || undefined,
+  };
+}
+
 module.exports = {
   loadCatalog,
   loadState,
@@ -652,6 +685,8 @@ module.exports = {
   removeLocalLora,
   syncExtensionTool,
   setEnabled,
+  hasWorkerTask,
+  runWorkerTask,
   view,
   viewAsync,
 };
